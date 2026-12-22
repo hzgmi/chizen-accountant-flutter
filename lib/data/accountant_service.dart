@@ -408,11 +408,11 @@ class AccountantService {
   // ───────────────────────── supplier debts ─────────────────────────
 
   Future<String?> documentSupplierDebt(SupplierDebt debt, AccountantProfile actor) async {
-    if (debt.remainingReady <= 0) {
+    if (debt.documentableReady <= 0.5) {
       return 'لا يوجد مبلغ مستحق غير موثق للتوثيق بعد (انتظر 3 أيام من التسليم)';
     }
     final orderIds = debt.orders.entries
-        .where((e) => e.value.dueReady)
+        .where((e) => e.value.dueReady && !debt.documentedOrderIds.contains(e.key))
         .map((e) => e.key)
         .toList();
     final shown = orderIds.take(10).join(', ');
@@ -424,7 +424,7 @@ class AccountantService {
         'userRole': 'supplier',
         'supplierId': debt.supplierId,
         'supplierName': debt.supplierName,
-        'amount': debt.remainingReady.round(),
+        'amount': debt.documentableReady.round(),
         'reason': 'دين مورد مستحق بعد التسليم (3 أيام) - طلبات: $shown',
         'orderIds': orderIds,
         'status': 'approved',

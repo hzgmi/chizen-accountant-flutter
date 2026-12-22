@@ -75,7 +75,7 @@ class _DebtsViewState extends State<DebtsView> {
     final ok = await showConfirmDialog(
       context,
       title: 'توثيق دين المورد',
-      message: 'توثيق مبلغ ${formatInt(debt.remainingReady)} ر.ي مستحق للمورد "${debt.supplierName}"؟\n\n'
+      message: 'توثيق مبلغ ${formatInt(debt.documentableReady)} ر.ي مستحق للمورد "${debt.supplierName}"؟\n\n'
           'سيتم إنشاء حركة "توثيق دين مورد" في السجل المالي، ولن يتكرر توثيق نفس الطلبات.',
       confirmLabel: 'توثيق الدين',
     );
@@ -130,7 +130,7 @@ class _DebtsViewState extends State<DebtsView> {
       else
         for (final d in debts) _SupplierDebtCard(
           debt: d,
-          onDocument: d.remainingReady > 0.5 ? () => _document(context, d) : null,
+          onDocument: d.documentableReady > 0.5 ? () => _document(context, d) : null,
           onPay: d.remainingTotal > 0.5 ? () => _pay(context, d) : null,
         ),
     ];
@@ -561,8 +561,8 @@ class _SupplierDebtCard extends StatelessWidget {
               children: [
                 Expanded(
                   child: GradientButton(
-                    label: debt.remainingReady > 0.5
-                        ? 'توثيق المستحق (${formatInt(debt.remainingReady)})'
+                    label: debt.documentableReady > 0.5
+                        ? 'توثيق المستحق (${formatInt(debt.documentableReady)})'
                         : 'لا يوجد مستحق للتوثيق',
                     icon: Icons.verified_rounded,
                     gradient: ChzColors.goldGradient,

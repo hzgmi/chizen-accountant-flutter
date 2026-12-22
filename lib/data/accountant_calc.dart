@@ -206,8 +206,10 @@ class SupplierDebt {
   int waitingItems = 0;
   bool documented = false;
   final Map<String, SupplierDebtOrder> orders = {};
+  final Set<String> documentedOrderIds = {};
   double paidTotal = 0;
   double documentedTotal = 0;
+  double undocumentedReadyTotal = 0;
 
   String get key => supplierId.isNotEmpty ? supplierId : supplierName;
 
@@ -219,6 +221,12 @@ class SupplierDebt {
 
   double get remainingReady {
     final r = readyTotal - paidTotal;
+    return r < 0 ? 0 : r;
+  }
+
+  /// المبلغ المستحق الجاهز للتوثيق (طلبات مستحقة لم تُوثَّق بعد، بعد خصم الدفعات).
+  double get documentableReady {
+    final r = undocumentedReadyTotal - paidTotal;
     return r < 0 ? 0 : r;
   }
 
@@ -251,7 +259,13 @@ List<SupplierDebt> computeSupplierDebts({
   final paidBySupplier = <String, double>{};
   for (final t in transactions) {
     if (t.status == 'rejected') continue;
-    final sid = (t.supplierId.isNotEmpty ? t.supplierId : t.userId).trim();
+    final sid = t.supplierId.trim().isNotEmpty
+        ? t.supplierId.trim()
+        : (t.userId.trim().isNotEmpty
+            ? t.userId.trim()
+            : (t.supplierName.trim().isNotEmpty
+                ? t.supplierName.trim()
+                : t.userName.trim()));
     if ((t.type == 'supplier_due' || t.type == 'supplier_debt')) {
       final ref = t.orderRef.isNotEmpty ? t.orderRef : t.orderId;
       documented.add('$sid|$ref');
@@ -321,17 +335,23 @@ List<SupplierDebt> computeSupplierDebts({
           time: dAt,
         );
       }
+      final dk = '$key|${o.id}';
+      final isDoc = documented.contains(dk);
       if (dueReady) {
         debt.readyTotal += lineTotal;
         debt.readyItems += 1;
+        if (isDoc) {
+          debt.documentedOrderIds.add(o.id);
+          debt.documentedTotal += lineTotal;
+        } else {
+          debt.undocumentedReadyTotal += lineTotal;
+        }
       } else {
         debt.waitingTotal += lineTotal;
         debt.waitingItems += 1;
       }
-      final dk = '$key|${o.id}';
-      if (documented.contains(dk)) {
+      if (isDoc) {
         debt.documented = true;
-        debt.documentedTotal += lineTotal;
       }
     }
   }
