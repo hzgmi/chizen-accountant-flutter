@@ -868,6 +868,10 @@ List<MonthPoint> monthlyTrend({
     for (final o in orders) {
       if (o.status == 'completed' && inMonth(o.createdAt)) revenue += o.total;
     }
+    for (final t in transactions) {
+      if (t.status == 'rejected' || !inMonth(t.createdAt)) continue;
+      if (t.type == 'income') revenue += t.amount;
+    }
     var expenses = 0.0;
     for (final t in transactions) {
       if (t.status == 'rejected' || !inMonth(t.createdAt)) continue;
