@@ -241,7 +241,7 @@ class DashboardView extends StatelessWidget {
             child: Column(
               children: [
                 SummaryLine(
-                  label: 'مستحق للموردين الآن (بعد 3 أيام من التسليم)',
+                  label: 'مستحق للموردين الآن (يُحتسب فور تأكيد التسليم)',
                   value: '${formatInt(c.supplierDueReady)} ر.ي',
                   icon: Icons.local_shipping_rounded,
                   iconColor: ChzColors.amberLight,

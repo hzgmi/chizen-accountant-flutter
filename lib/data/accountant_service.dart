@@ -227,6 +227,8 @@ class AccountantService {
     final suppliersF = _safe(() => db.collection('config').doc('suppliers').get());
     final settingsF = _safe(() => db.collection('config').doc('settings').get());
     final ratesF = _safe(() => db.collection('config').doc('commission_rates').get());
+    final directoryF = _safe(() => db.collection('config').doc('staff_directory').get());
+    final adminsF = _safe(() => db.collection('admins').get());
 
     final ordersSnap = await ordersF;
     final productsSnap = await productsF;
@@ -243,6 +245,8 @@ class AccountantService {
     final suppliersSnap = await suppliersF;
     final settingsSnap = await settingsF;
     final ratesSnap = await ratesF;
+    final directorySnap = await directoryF;
+    final adminsSnap = await adminsF;
 
     var failed = 0;
     if (ordersSnap == null) failed++;
@@ -259,12 +263,59 @@ class AccountantService {
     final products = productsSnap == null
         ? <ProductRecord>[]
         : productsSnap.docs.map((d) => ProductRecord(id: d.id, data: d.data())).toList();
-    final users = usersSnap == null
-        ? <UserRecord>[]
-        : usersSnap.docs
-            .where((d) => !isGuestUserDoc(d.data()))
-            .map((d) => UserRecord(id: d.id, data: d.data()))
-            .toList();
+    final usersMap = <String, UserRecord>{};
+    if (usersSnap != null) {
+      for (final d in usersSnap.docs) {
+        if (isGuestUserDoc(d.data())) continue;
+        usersMap[d.id] = UserRecord(id: d.id, data: d.data());
+      }
+    }
+    // دمج حسابات الموظفين الموجودة في admins فقط (متاح للمدير العام؛ يُتخطى
+    // بصمت للمحاسب لأن قواعد Firestore لا تسمح له بقراءة بقية وثائق admins).
+    if (adminsSnap != null) {
+      for (final d in adminsSnap.docs) {
+        if (usersMap.containsKey(d.id)) continue;
+        final a = asMap(d.data());
+        final role = asString(a['role']).trim();
+        if (!isStaffRole(role)) continue;
+        final nm = asString(a['name']).trim();
+        usersMap[d.id] = UserRecord(
+          id: d.id,
+          data: <String, dynamic>{
+            if (nm.isNotEmpty) 'name': nm,
+            'role': role,
+            if (a['assignedCategory'] != null)
+              'assignedCategory': a['assignedCategory'],
+            if (a['active'] != null) 'active': a['active'],
+          },
+        );
+      }
+    }
+    // قائمة الموظفين العامة (إن وُجدت في config/staff_directory) لتغطية
+    // الموظفين الموجودين في admins فقط عند الدخول بحساب المحاسب.
+    if (directorySnap != null && directorySnap.exists) {
+      final rawDir = directorySnap.data() ?? const <String, dynamic>{};
+      for (final item in asList(rawDir['list'])) {
+        if (item is! Map) continue;
+        final m = asMap(item);
+        final uid = asString(m['uid'] ?? m['id']).trim();
+        if (uid.isEmpty || usersMap.containsKey(uid)) continue;
+        final role = asString(m['role']).trim();
+        if (!isStaffRole(role)) continue;
+        final nm = asString(m['name']).trim();
+        usersMap[uid] = UserRecord(
+          id: uid,
+          data: <String, dynamic>{
+            if (nm.isNotEmpty) 'name': nm,
+            'role': role,
+            if (m['assignedCategory'] != null)
+              'assignedCategory': m['assignedCategory'],
+            if (m['active'] != null) 'active': m['active'],
+          },
+        );
+      }
+    }
+    final users = usersMap.values.toList();
     final transactions = txSnap == null
         ? <TransactionRecord>[]
         : txSnap.docs.map((d) => TransactionRecord(id: d.id, data: d.data())).toList();
@@ -409,10 +460,13 @@ class AccountantService {
 
   Future<String?> documentSupplierDebt(SupplierDebt debt, AccountantProfile actor) async {
     if (debt.documentableReady <= 0.5) {
-      return 'لا يوجد مبلغ مستحق غير موثق للتوثيق بعد (انتظر 3 أيام من التسليم)';
+      return 'لا يوجد مبلغ مستحق غير موثق للتوثيق حالياً';
     }
     final orderIds = debt.orders.entries
-        .where((e) => e.value.dueReady && !debt.documentedOrderIds.contains(e.key))
+        .where((e) =>
+            e.value.dueReady &&
+            e.value.amount > 0.5 &&
+            !debt.documentedOrderIds.contains(e.key))
         .map((e) => e.key)
         .toList();
     final shown = orderIds.take(10).join(', ');
@@ -425,7 +479,7 @@ class AccountantService {
         'supplierId': debt.supplierId,
         'supplierName': debt.supplierName,
         'amount': debt.documentableReady.round(),
-        'reason': 'دين مورد مستحق بعد التسليم (3 أيام) - طلبات: $shown',
+        'reason': 'دين مورد مستحق عند تأكيد التسليم - طلبات: $shown',
         'orderIds': orderIds,
         'status': 'approved',
         'approvedBy': actor.uid,

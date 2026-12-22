@@ -31,7 +31,7 @@ class ReportsView extends StatelessWidget {
       ..writeln('مرتجعات: ${formatInt(s.refundedValue)} ر.ي')
       ..writeln('صافي الربح: ${formatInt(s.net)} ر.ي (هامش ${s.profitMargin.toStringAsFixed(1)}%)')
       ..writeln('━━━━━━━━━━━━━━━━━━━━')
-      ..writeln('مستحق للموردين (جاهز): ${formatInt(c.supplierDueReady)} ر.ي')
+      ..writeln('مستحق للموردين (مستحق فور التسليم): ${formatInt(c.supplierDueReady)} ر.ي')
       ..writeln('إجمالي ديون الموردين غير المسددة: ${formatInt(c.supplierDueTotal)} ر.ي')
       ..writeln('سلف الموظفين القائمة: ${formatInt(c.employeeAdvancesOutstanding)} ر.ي')
       ..writeln('عمولات غير مصروفة: ${formatInt(c.unpaidCommissionsTotal)} ر.ي')

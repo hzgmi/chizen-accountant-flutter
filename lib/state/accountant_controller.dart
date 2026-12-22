@@ -72,6 +72,7 @@ class AccountantController extends ChangeNotifier {
         orders: orders,
         products: products,
         transactions: transactions,
+        suppliers: suppliers,
       );
 
   Map<String, UserRecord> get userById => {for (final u in users) u.id: u};

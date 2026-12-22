@@ -179,12 +179,16 @@ class SupplierDebtOrder {
     required this.dueReady,
     required this.daysLeft,
     required this.time,
+    this.costMissing = false,
+    this.amount = 0,
   });
 
   final String orderId;
   final bool dueReady;
   final int daysLeft;
   final DateTime? time;
+  bool costMissing;
+  double amount;
 }
 
 class SupplierDebt {
@@ -239,51 +243,140 @@ class SupplierDebt {
   }
 }
 
-/// ديون الموردين المحسوبة من الطلبات المسلّمة/المكتملة على أساس سعر التكلفة،
-/// مع نافذة 3 أيام بعد التسليم قبل استحقاق التوثيق (نفس منطق لوحة المحاسب).
+String _supIdOf(Map<String, dynamic> s) =>
+    asString(s['id'] ?? s['supplierId'] ?? s['value']).trim();
+
+String _supNameOf(Map<String, dynamic> s) => asString(s['name']).trim();
+
+String _supPhoneOf(Map<String, dynamic> s) => asString(s['phone']).trim();
+
+String _normText(String s) =>
+    s.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+
+Map<String, dynamic>? _matchSupplierMap(
+  String raw,
+  Map<String, Map<String, dynamic>> byId,
+  Map<String, Map<String, dynamic>> byName,
+) {
+  final t = raw.trim();
+  if (t.isEmpty) return null;
+  return byId[t] ?? byName[_normText(t)];
+}
+
+String _resolveSupplierKey(
+  String raw,
+  Map<String, Map<String, dynamic>> byId,
+  Map<String, Map<String, dynamic>> byName,
+) {
+  final hit = _matchSupplierMap(raw, byId, byName);
+  if (hit != null) {
+    final id = _supIdOf(hit);
+    if (id.isNotEmpty) return id;
+    final nm = _supNameOf(hit);
+    if (nm.isNotEmpty) return nm;
+  }
+  return raw.trim();
+}
+
+bool _isDeliveredOrder(OrderRecord o) {
+  const done = {'delivered', 'completed'};
+  final st = o.status.trim().toLowerCase();
+  final fs = asString(o.data['fulfillmentStage']).trim().toLowerCase();
+  final ws = asString(o.data['workflowStatus']).trim().toLowerCase();
+  return done.contains(st) || done.contains(fs) || done.contains(ws);
+}
+
+/// ديون الموردين المحسوبة تلقائياً من الطلبات المسلّمة/المكتملة على أساس سعر
+/// التكلفة. يُحتسب الدين فوراً عند تأكيد التسليم (fulfillmentStage/workflowStatus
+/// = delivered/completed) دون انتظار 3 أيام، وتُدرج جميع الموردين من
+/// config/suppliers حتى لو لم تكن لهم طلبات بعد.
 List<SupplierDebt> computeSupplierDebts({
   required List<OrderRecord> orders,
   required List<ProductRecord> products,
   required List<TransactionRecord> transactions,
+  List<Map<String, dynamic>> suppliers = const [],
   DateTime? now,
 }) {
-  final nowMs = (now ?? DateTime.now()).millisecondsSinceEpoch;
-  const threeDays = 3 * 24 * 60 * 60 * 1000;
-
   final productById = <String, ProductRecord>{};
+  final productsByName = <String, List<ProductRecord>>{};
   for (final p in products) {
     productById[p.id] = p;
+    final nm = _normText(p.name);
+    if (nm.isNotEmpty) (productsByName[nm] ??= []).add(p);
+  }
+
+  final cfgById = <String, Map<String, dynamic>>{};
+  final cfgByName = <String, Map<String, dynamic>>{};
+  for (final s in suppliers) {
+    final id = _supIdOf(s);
+    final name = _supNameOf(s);
+    if (id.isNotEmpty) cfgById[id] = s;
+    if (name.isNotEmpty) cfgByName[_normText(name)] = s;
   }
 
   final documented = <String>{};
   final paidBySupplier = <String, double>{};
   for (final t in transactions) {
     if (t.status == 'rejected') continue;
-    final sid = t.supplierId.trim().isNotEmpty
-        ? t.supplierId.trim()
-        : (t.userId.trim().isNotEmpty
-            ? t.userId.trim()
-            : (t.supplierName.trim().isNotEmpty
-                ? t.supplierName.trim()
-                : t.userName.trim()));
-    if ((t.type == 'supplier_due' || t.type == 'supplier_debt')) {
-      final ref = t.orderRef.isNotEmpty ? t.orderRef : t.orderId;
-      documented.add('$sid|$ref');
+    if (t.type == 'supplier_due' || t.type == 'supplier_debt') {
+      final keys = <String>{};
+      for (final raw in [t.supplierId, t.userId, t.supplierName, t.userName]) {
+        final r = raw.trim();
+        if (r.isEmpty) continue;
+        keys.add(r);
+        keys.add(_resolveSupplierKey(r, cfgById, cfgByName));
+      }
+      keys.removeWhere((k) => k.isEmpty);
+      if (t.orderRef.trim().isNotEmpty) {
+        for (final k in keys) {
+          documented.add('$k|${t.orderRef.trim()}');
+        }
+      }
+      if (t.orderId.trim().isNotEmpty) {
+        for (final k in keys) {
+          documented.add('$k|${t.orderId.trim()}');
+        }
+      }
       for (final oid in t.orderIds) {
-        documented.add('$sid|$oid');
+        if (oid.trim().isEmpty) continue;
+        for (final k in keys) {
+          documented.add('$k|${oid.trim()}');
+        }
       }
     } else if (t.type == 'paid' &&
-        (t.userRole == 'supplier' || t.supplierId.isNotEmpty) &&
-        sid.isNotEmpty) {
-      paidBySupplier[sid] = (paidBySupplier[sid] ?? 0) + t.amount;
+        (t.userRole == 'supplier' || t.supplierId.isNotEmpty)) {
+      final keys = <String>{};
+      for (final raw in [t.supplierId, t.userId, t.supplierName, t.userName]) {
+        final r = raw.trim();
+        if (r.isEmpty) continue;
+        keys.add(_resolveSupplierKey(r, cfgById, cfgByName));
+      }
+      keys.removeWhere((k) => k.isEmpty);
+      for (final k in keys) {
+        paidBySupplier[k] = (paidBySupplier[k] ?? 0) + t.amount;
+      }
     }
   }
 
   final map = <String, SupplierDebt>{};
+  for (final s in suppliers) {
+    final id = _supIdOf(s);
+    final name = _supNameOf(s);
+    final phone = _supPhoneOf(s);
+    if (id.isEmpty && name.isEmpty) continue;
+    final key = id.isNotEmpty ? id : name;
+    map.putIfAbsent(
+      key,
+      () => SupplierDebt(
+        supplierId: id,
+        supplierName: name.isNotEmpty ? name : id,
+        supplierPhone: phone,
+      ),
+    );
+  }
 
   for (final o in orders) {
-    final st = o.status.toLowerCase();
-    if (st != 'delivered' && st != 'completed') continue;
+    if (!_isDeliveredOrder(o)) continue;
     final dAt = firstDate([
       o.data['deliveredAt'],
       o.data['fulfilledAt'],
@@ -291,31 +384,93 @@ List<SupplierDebt> computeSupplierDebts({
       o.data['updatedAt'],
       o.data['createdAt'],
     ]);
-    final dMs = dAt?.millisecondsSinceEpoch ?? 0;
-    final ageMs = dMs != 0 ? (nowMs - dMs) : threeDays;
-    final dueReady = ageMs >= threeDays;
-    final daysLeft = dueReady ? 0 : ((threeDays - ageMs) / 86400000).ceil();
 
-    for (final it in o.rawItems) {
-      final prod = productById[it.productId.isNotEmpty
-          ? it.productId
-          : asString(it.raw['id'])];
-      var sid = it.supplierId;
-      if (sid.isEmpty && prod != null) sid = prod.supplierId;
-      var sname = it.supplierName;
-      if (sname.isEmpty && prod != null && prod.supplierName.isNotEmpty) {
-        sname = prod.supplierName;
+    for (final it in o.allItems) {
+      final rawItemSup = it.supplierId.trim();
+      final rawItemSupName = it.supplierName.trim();
+      final id = it.productId.trim();
+      ProductRecord? prod = id.isNotEmpty ? productById[id] : null;
+      if (prod == null) {
+        final nm = _normText(it.name);
+        final cands = nm.isEmpty ? null : productsByName[nm];
+        if (cands != null && cands.isNotEmpty) {
+          if (cands.length == 1) {
+            prod = cands.first;
+          } else if (rawItemSup.isNotEmpty || rawItemSupName.isNotEmpty) {
+            final rawWant = rawItemSup.isNotEmpty ? rawItemSup : rawItemSupName;
+            final want = _matchSupplierMap(rawItemSup, cfgById, cfgByName) ??
+                _matchSupplierMap(rawItemSupName, cfgById, cfgByName);
+            final wantKey = _resolveSupplierKey(rawWant, cfgById, cfgByName);
+            final hits = cands.where((p) {
+              final pRaw = p.supplierId.trim().isNotEmpty
+                  ? p.supplierId.trim()
+                  : p.supplierName.trim();
+              if (pRaw.isEmpty) return false;
+              if (want != null) {
+                final pHit = _matchSupplierMap(pRaw, cfgById, cfgByName);
+                if (pHit != null) return identical(pHit, want);
+              }
+              return _resolveSupplierKey(pRaw, cfgById, cfgByName) == wantKey;
+            }).toList();
+            if (hits.length == 1) prod = hits.first;
+          }
+        }
       }
-      if (sname.isEmpty) sname = sid.isNotEmpty ? sid : 'مورد غير معروف';
-      var sphone = it.supplierPhone;
-      if (sphone.isEmpty && prod != null) sphone = prod.supplierPhone;
+
+      Map<String, dynamic>? sup =
+          _matchSupplierMap(rawItemSup, cfgById, cfgByName) ??
+              _matchSupplierMap(rawItemSupName, cfgById, cfgByName);
+      if (sup == null && prod != null) {
+        final pRaw = prod.supplierId.trim().isNotEmpty
+            ? prod.supplierId.trim()
+            : prod.supplierName.trim();
+        sup = _matchSupplierMap(pRaw, cfgById, cfgByName);
+      }
+      var sid = sup != null ? _supIdOf(sup) : '';
+      var sname = sup != null ? _supNameOf(sup) : '';
+      var sphone = sup != null ? _supPhoneOf(sup) : '';
+
+      if (sup == null) {
+        var rawSup = rawItemSup.isNotEmpty ? rawItemSup : rawItemSupName;
+        var rawSupName = rawItemSupName;
+        var rawPhone = it.supplierPhone.trim();
+        if (rawSup.isEmpty && prod != null) {
+          rawSup = prod.supplierId.trim().isNotEmpty
+              ? prod.supplierId.trim()
+              : prod.supplierName.trim();
+          if (rawSupName.isEmpty) rawSupName = prod.supplierName.trim();
+          if (rawPhone.isEmpty) rawPhone = prod.supplierPhone.trim();
+        }
+        if (rawSup.isEmpty) rawSup = rawSupName;
+        // عنصر بلا مورد معروف لا يمكن أن يُنسب لأي مورد — يُتجاهل.
+        if (rawSup.isEmpty) continue;
+        final hit = _matchSupplierMap(rawSup, cfgById, cfgByName) ??
+            _matchSupplierMap(rawSupName, cfgById, cfgByName);
+        if (hit != null) {
+          sid = _supIdOf(hit);
+          sname = _supNameOf(hit);
+          sphone = _supPhoneOf(hit);
+        } else {
+          sid = rawSup;
+          sname = rawSupName.isNotEmpty ? rawSupName : rawSup;
+          sphone = rawPhone;
+        }
+      }
+      if (sid.isEmpty && sname.isEmpty) continue;
+      final key = sid.isNotEmpty ? sid : sname;
+
       final qty = it.qty;
       var cost = it.costPrice;
-      if (cost == 0 && prod != null) {
-        cost = firstNonZero([prod.data['costPrice'], prod.data['cost']]);
+      if (cost <= 0 && prod != null) {
+        cost = firstNonZero([
+          prod.data['costPrice'],
+          prod.data['cost'],
+          prod.data['purchasePrice'],
+        ]);
       }
+      final costMissing = cost <= 0;
       final lineTotal = cost * qty;
-      final key = sid.isNotEmpty ? sid : sname;
+
       final debt = map.putIfAbsent(
         key,
         () => SupplierDebt(
@@ -330,42 +485,56 @@ List<SupplierDebt> computeSupplierDebts({
       if (existingOrder == null) {
         debt.orders[o.id] = SupplierDebtOrder(
           orderId: o.id,
-          dueReady: dueReady,
-          daysLeft: daysLeft,
+          dueReady: true,
+          daysLeft: 0,
           time: dAt,
+          costMissing: costMissing,
         );
+      } else if (costMissing) {
+        existingOrder.costMissing = true;
       }
-      final dk = '$key|${o.id}';
-      final isDoc = documented.contains(dk);
-      if (dueReady) {
-        debt.readyTotal += lineTotal;
-        debt.readyItems += 1;
-        if (isDoc) {
-          debt.documentedOrderIds.add(o.id);
-          debt.documentedTotal += lineTotal;
-        } else {
-          debt.undocumentedReadyTotal += lineTotal;
-        }
-      } else {
-        debt.waitingTotal += lineTotal;
-        debt.waitingItems += 1;
-      }
+      debt.orders[o.id]!.amount += lineTotal;
+
+      final isDoc = documented.contains('$key|${o.id}') ||
+          (sid.isNotEmpty && documented.contains('$sid|${o.id}')) ||
+          (sname.isNotEmpty && documented.contains('$sname|${o.id}'));
+      debt.readyTotal += lineTotal;
+      debt.readyItems += 1;
       if (isDoc) {
         debt.documented = true;
+        debt.documentedOrderIds.add(o.id);
+        debt.documentedTotal += lineTotal;
+      } else {
+        debt.undocumentedReadyTotal += lineTotal;
       }
     }
   }
 
   for (final d in map.values) {
-    final sid = d.supplierId.isNotEmpty ? d.supplierId : d.supplierName;
-    d.paidTotal = paidBySupplier[sid] ?? 0;
+    final keys = <String>{
+      if (d.supplierId.isNotEmpty) d.supplierId,
+      if (d.supplierName.isNotEmpty)
+        _resolveSupplierKey(d.supplierName, cfgById, cfgByName),
+      if (d.key.isNotEmpty) d.key,
+    };
+    for (final k in keys) {
+      final paid = paidBySupplier[k];
+      if (paid != null) {
+        d.paidTotal = paid;
+        break;
+      }
+    }
   }
 
   final list = map.values.toList();
   list.sort((a, b) {
     final c = b.remainingReady.compareTo(a.remainingReady);
     if (c != 0) return c;
-    return b.remainingTotal.compareTo(a.remainingTotal);
+    final p = b.total.compareTo(a.total);
+    if (p != 0) return p;
+    final paid = b.paidTotal.compareTo(a.paidTotal);
+    if (paid != 0) return paid;
+    return a.supplierName.compareTo(b.supplierName);
   });
   return list;
 }

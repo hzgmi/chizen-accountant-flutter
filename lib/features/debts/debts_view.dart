@@ -36,7 +36,7 @@ class _DebtsViewState extends State<DebtsView> {
         ),
         const SizedBox(height: 3),
         const Text(
-          'ديون الموردين المحسوبة من الطلبات + سلف ومديونيات الموظفين',
+          'ديون الموردين المحسوبة تلقائياً عند تأكيد التسليم + سلف ومديونيات الموظفين',
           style: TextStyle(
             fontFamily: 'Tajawal',
             fontSize: 11.5,
@@ -49,7 +49,7 @@ class _DebtsViewState extends State<DebtsView> {
           children: [
             Expanded(
               child: _SegButton(
-                label: '🏢 ديون الموردين (${c.supplierDebts.where((d) => d.remainingTotal > 0).length})',
+                label: '🏢 الموردون وديونهم (${c.supplierDebts.length})',
                 active: _segment == 0,
                 onTap: () => setState(() => _segment = 0),
               ),
@@ -97,17 +97,15 @@ class _DebtsViewState extends State<DebtsView> {
   }
 
   List<Widget> _supplierSection(BuildContext context, AccountantController c) {
-    final debts = c.supplierDebts.where((d) => d.total > 0).toList();
+    final debts = c.supplierDebts;
     final readyRemaining = c.supplierDueReady;
     final totalRemaining = c.supplierDueTotal;
+    final totalDebt = debts.fold(0.0, (a, d) => a + d.total);
     final totalPaid = debts.fold(0.0, (a, d) => a + d.paidTotal);
-    final waitingRemaining = totalRemaining - readyRemaining < 0
-        ? 0.0
-        : totalRemaining - readyRemaining;
     return [
       const InfoBanner(
         icon: Icons.info_outline_rounded,
-        text: 'ديون الموردين تُحسب تلقائياً من الطلبات المسلّمة/المكتملة على أساس سعر التكلفة. المبلغ المستحق يصبح جاهزاً للتوثيق والسداد بعد 3 أيام من التسليم. لا يوجد إنشاء أو تعديل للموردين هنا — إدارة الموردين من لوحة الإدارة.',
+        text: 'ديون الموردين تُحسب تلقائياً من الطلبات التي تم تأكيد تسليمها/completed (fulfillmentStage أو workflowStatus) على أساس سعر التكلفة، وتصبح مستحقة فوراً عند التسليم. تظهر جميع الموردين من إعدادات التطبيق (config/suppliers) ويمكن تسجيل دفعة لأي مورد. لا يوجد إنشاء أو تعديل للموردين هنا — إدارة الموردين من لوحة الإدارة.',
       ),
       const SizedBox(height: 10),
       ResponsiveGrid(
@@ -115,23 +113,23 @@ class _DebtsViewState extends State<DebtsView> {
         maxColumns: 4,
         spacing: 8,
         children: [
-          _DebtStat(label: 'إجمالي غير المسدد', value: formatInt(totalRemaining), color: ChzColors.violet),
-          _DebtStat(label: 'مستحق الآن', value: formatInt(readyRemaining), color: ChzColors.amberLight),
-          _DebtStat(label: 'قيد الانتظار', value: formatInt(waitingRemaining), color: ChzColors.blueLight),
+          _DebtStat(label: 'إجمالي الدين', value: formatInt(totalDebt), color: ChzColors.violet),
+          _DebtStat(label: 'المتبقي غير المسدد', value: formatInt(totalRemaining), color: ChzColors.amberLight),
           _DebtStat(label: 'إجمالي المسدد', value: formatInt(totalPaid), color: ChzColors.greenLight),
+          _DebtStat(label: 'عدد الموردين', value: '${debts.length}', color: ChzColors.blueLight),
         ],
       ),
       const SizedBox(height: 12),
       if (debts.isEmpty)
         const EmptyState(
           icon: '🏢',
-          text: 'لا توجد ديون موردين حالياً — تظهر هنا تلقائياً عند وجود طلبات مسلّمة أو مكتملة.',
+          text: 'لا توجد بيانات موردين — لم يتم تحميل config/suppliers بعد.',
         )
       else
         for (final d in debts) _SupplierDebtCard(
           debt: d,
           onDocument: d.documentableReady > 0.5 ? () => _document(context, d) : null,
-          onPay: d.remainingTotal > 0.5 ? () => _pay(context, d) : null,
+          onPay: () => _pay(context, d),
         ),
     ];
   }
@@ -398,14 +396,8 @@ class _SupplierDebtCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final readyRemaining = debt.remainingReady;
-    final waiting = debt.remainingTotal - readyRemaining < 0
-        ? 0.0
-        : debt.remainingTotal - readyRemaining;
     final orders = debt.orders.values.toList()
-      ..sort((a, b) {
-        if (a.dueReady != b.dueReady) return a.dueReady ? -1 : 1;
-        return b.daysLeft.compareTo(a.daysLeft);
-      });
+      ..sort((a, b) => b.orderId.compareTo(a.orderId));
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: ChzCard(
@@ -443,7 +435,7 @@ class _SupplierDebtCard extends StatelessWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        '${debt.supplierPhone.isNotEmpty ? '${debt.supplierPhone} • ' : ''}${debt.items} عنصر • ${orders.length} طلب${debt.documented ? ' • موثق جزئياً' : ''}',
+                        '${debt.supplierPhone.isNotEmpty ? '${debt.supplierPhone} • ' : ''}${debt.items} عنصر • ${orders.length} طلب${debt.documented ? ' • موثق' : ''}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -487,23 +479,9 @@ class _SupplierDebtCard extends StatelessWidget {
               children: [
                 Expanded(
                   child: _TinyInfo(
-                    label: 'مستحق الآن',
+                    label: 'المستحق الآن',
                     value: formatInt(readyRemaining),
                     color: ChzColors.greenLight,
-                  ),
-                ),
-                Expanded(
-                  child: _TinyInfo(
-                    label: 'قيد الانتظار',
-                    value: formatInt(waiting),
-                    color: ChzColors.blueLight,
-                  ),
-                ),
-                Expanded(
-                  child: _TinyInfo(
-                    label: 'إجمالي الدين',
-                    value: formatInt(debt.total),
-                    color: ChzColors.violetSoft,
                   ),
                 ),
                 Expanded(
@@ -511,6 +489,13 @@ class _SupplierDebtCard extends StatelessWidget {
                     label: 'المسدد',
                     value: formatInt(debt.paidTotal),
                     color: ChzColors.greenLight,
+                  ),
+                ),
+                Expanded(
+                  child: _TinyInfo(
+                    label: 'إجمالي الدين',
+                    value: formatInt(debt.total),
+                    color: ChzColors.violetSoft,
                   ),
                 ),
               ],
@@ -525,21 +510,21 @@ class _SupplierDebtCard extends StatelessWidget {
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                       decoration: BoxDecoration(
-                        color: (o.dueReady ? ChzColors.green : ChzColors.amber)
+                        color: (o.costMissing ? ChzColors.amber : ChzColors.green)
                             .withValues(alpha: 0.1),
                         borderRadius: BorderRadius.circular(7),
                         border: Border.all(
-                          color: (o.dueReady ? ChzColors.green : ChzColors.amber)
+                          color: (o.costMissing ? ChzColors.amber : ChzColors.green)
                               .withValues(alpha: 0.3),
                         ),
                       ),
                       child: Text(
-                        '#${last6(o.orderId).toUpperCase()} • ${o.dueReady ? 'مستحق' : 'خلال ${o.daysLeft} يوم'}',
+                        '#${last6(o.orderId).toUpperCase()} • ${o.costMissing ? 'تكلفة غير محددة' : 'مستحق'}',
                         style: TextStyle(
                           fontFamily: 'Tajawal',
                           fontSize: 9.5,
                           fontWeight: FontWeight.w700,
-                          color: o.dueReady ? ChzColors.greenLight : ChzColors.amberLight,
+                          color: o.costMissing ? ChzColors.amberLight : ChzColors.greenLight,
                         ),
                       ),
                     ),
@@ -652,7 +637,9 @@ class _SupplierPaymentFormState extends State<_SupplierPaymentForm> {
     final suggested = widget.debt.remainingReady > 0.5
         ? widget.debt.remainingReady
         : widget.debt.remainingTotal;
-    _amount = TextEditingController(text: suggested.round().toString());
+    _amount = TextEditingController(
+      text: suggested > 0.5 ? suggested.round().toString() : '',
+    );
   }
 
   @override
