@@ -162,12 +162,14 @@ class CommissionRecord {
   }
 
   String get title {
-    if (type == 'delivery') return 'عمولة توصيل';
+    if (type == 'delivery') return 'نسبة توصيل';
     if (employeeRole == 'cat_manager') {
-      return category.isNotEmpty ? 'عمولة فئة ($category)' : 'عمولة إدارة قسم';
+      return category.isNotEmpty
+          ? 'نسبة قسم (${categoryCommissionLabel(category)})'
+          : 'نسبة إدارة قسم';
     }
-    if (employeeRole == 'bookings_mgr') return 'عمولة حجوزات';
-    return 'عمولة';
+    if (employeeRole == 'bookings_mgr') return 'نسبة حجوزات';
+    return 'نسبة';
   }
 }
 
@@ -581,6 +583,16 @@ class EmployeeAccount {
 
   double get totalCommissions => commissionsPending + commissionsPaid;
 
+  /// صافي مركز الموظف بعد مقابلة النسب المستحقة غير المصروفة مع السلف/المستحق
+  /// عليه: موجب = زيادة مستحقة للموظف (له)، سالب = مستحق على الموظف (عليه).
+  double get netPosition => commissionsPending - outstanding;
+
+  /// زيادة لصالح الموظف (التطبيق مدين له).
+  bool get hasNetCredit => netPosition > 0.5;
+
+  /// نقص/مستحق على الموظف (هو المدين).
+  bool get hasNetDebt => netPosition < -0.5;
+
   bool get hasActivity =>
       txCount > 0 ||
       commissionsCount > 0 ||
@@ -588,6 +600,479 @@ class EmployeeAccount {
       deductions != 0 ||
       paid != 0 ||
       salary != 0;
+}
+
+/// وصف واضح لمركز الموظف: زيادة له / نقص عليه / متوازن.
+String employeeNetLabel(double netPosition) {
+  if (netPosition > 0.5) {
+    return 'زيادة له ${formatInt(netPosition)} ر.ي';
+  }
+  if (netPosition < -0.5) {
+    return 'نقص عليه ${formatInt(netPosition.abs())} ر.ي';
+  }
+  return 'الحساب متوازن';
+}
+
+class EmployeeBalanceProjection {
+  const EmployeeBalanceProjection({
+    required this.beforeNet,
+    required this.afterNet,
+    required this.afterOutstanding,
+  });
+
+  final double beforeNet;
+  final double afterNet;
+  final double afterOutstanding;
+
+  /// التغيّر في مركز الموظف: موجب = يزيد لصالح الموظف، سالب = يزيد ما عليه.
+  double get delta => afterNet - beforeNet;
+}
+
+/// معاينة أثر حركة مالية (سلفة/خصم/راتب/دفعة) على مركز الموظف قبل حفظها.
+/// [removeType]/[removeAmount] لتعديل حركة قائمة (إزالة أثرها القديم)،
+/// و[addType]/[addAmount] لإضافة أثر الحركة الجديدة أو المعدّلة.
+EmployeeBalanceProjection projectEmployeeBalance(
+  EmployeeAccount emp, {
+  String? addType,
+  double addAmount = 0,
+  String? removeType,
+  double removeAmount = 0,
+}) {
+  var advances = emp.advances;
+  var deductions = emp.deductions;
+  var paid = emp.paid;
+  var salary = emp.salary;
+  void apply(String type, double amount) {
+    if (amount == 0 || type.trim().isEmpty) return;
+    switch (type) {
+      case 'advance':
+        advances += amount;
+        break;
+      case 'deduction':
+        deductions += amount;
+        break;
+      case 'paid':
+        paid += amount;
+        break;
+      case 'salary':
+        salary += amount;
+        break;
+      default:
+        break;
+    }
+  }
+
+  if (removeType != null && removeAmount != 0) {
+    apply(removeType, -removeAmount);
+  }
+  if (addType != null && addAmount != 0) {
+    apply(addType, addAmount);
+  }
+  final outstanding = advances - (deductions + paid + salary);
+  final net = emp.commissionsPending - outstanding;
+  return EmployeeBalanceProjection(
+    beforeNet: emp.netPosition,
+    afterNet: net,
+    afterOutstanding: outstanding,
+  );
+}
+
+// ───────────────────────── auto order commissions (النسب) ─────────────────────────
+
+const double kDefaultCatManagerRate = 5;
+const double kDefaultDeliveryManagerRate = 10;
+
+/// قراءة نسبة/مبلغ العمولة من إعدادات التطبيق مع القيمة الاحتياطية.
+double resolveCommissionRate({
+  required Map<String, dynamic> settings,
+  required Map<String, dynamic> legacyRates,
+  required String key,
+  required double fallback,
+}) {
+  final cr = asMap(settings['commission_rates']);
+  final fromSettings = asDouble(cr[key]);
+  if (fromSettings > 0) return fromSettings;
+  final legacy = asDouble(legacyRates[key]);
+  if (legacy > 0) return legacy;
+  return fallback;
+}
+
+/// عائلة مفتاح القسم — نفس منطق catAliases في قواعد Firestore والويب.
+String categoryFamily(String raw) {
+  final c = raw.trim().toLowerCase();
+  switch (c) {
+    case 'kids_sports':
+    case 'kids':
+    case 'sports':
+    case 'games':
+    case 'toys':
+    case 'kids_toys':
+      return 'kids_sports';
+    case 'home':
+    case 'tools':
+    case 'furniture':
+      return 'home';
+    case 'clothing':
+    case 'clothes':
+      return 'clothing';
+    case 'shoes_bags':
+    case 'shoes':
+      return 'shoes_bags';
+    case 'beauty':
+    case 'perfume':
+    case 'perfumes':
+    case 'cosmetics':
+    case 'makeup':
+      return 'beauty';
+    case 'supermarket':
+    case 'food':
+    case 'groceries':
+    case 'school':
+      return 'supermarket';
+    case 'home_projects':
+    case 'home_project':
+    case 'home_business':
+    case 'homemade':
+      return 'home_projects';
+    case 'jewelry_accessories':
+    case 'jewelry':
+    case 'jewellery':
+      return 'jewelry_accessories';
+    default:
+      return c.isEmpty ? 'other' : c;
+  }
+}
+
+String categoryCommissionLabel(String raw) {
+  final key = raw.trim();
+  if (key.isEmpty) return '';
+  if (kCatNames.containsKey(key)) return kCatNames[key]!;
+  final fam = categoryFamily(key);
+  if (kCatNames.containsKey(fam)) return kCatNames[fam]!;
+  return key == 'other' ? 'أخرى' : key;
+}
+
+/// مسودة عمولة متوقعة لطلب مؤهل (تُنشأ بمستند حتمي المعرّف لمنع التكرار).
+class CommissionDraft {
+  const CommissionDraft({
+    required this.docId,
+    required this.orderId,
+    required this.orderNumber,
+    required this.orderTotal,
+    required this.employeeId,
+    required this.employeeName,
+    required this.employeeRole,
+    required this.type,
+    required this.amount,
+    required this.baseAmount,
+    required this.rate,
+    this.category = '',
+    this.receiptId = '',
+    this.deliveredAt,
+  });
+
+  final String docId;
+  final String orderId;
+  final String orderNumber;
+  final double orderTotal;
+  final String employeeId;
+  final String employeeName;
+  final String employeeRole;
+  final String type; // category | delivery
+  final double amount;
+  final double baseAmount;
+  final double rate;
+  final String category;
+  final String receiptId;
+  final DateTime? deliveredAt;
+
+  String get orderRef =>
+      orderNumber.isNotEmpty ? orderNumber : last6(orderId).toUpperCase();
+
+  String get title {
+    if (type == 'delivery' || employeeRole == 'delivery_mgr') {
+      return 'نسبة توصيل';
+    }
+    if (employeeRole == 'cat_manager') {
+      final lbl = categoryCommissionLabel(category);
+      return lbl.isNotEmpty ? 'نسبة قسم ($lbl)' : 'نسبة إدارة قسم';
+    }
+    return 'نسبة';
+  }
+}
+
+/// الطلب مؤهل للنسب فور التسليم/الاكتمال (بدون انتظار 3 أيام)، ما لم يكن
+/// ملغى/مسترداً/مرتجعاً أو عليه استرداد.
+bool isCommissionEligibleOrder(OrderRecord o) {
+  const done = {'delivered', 'completed'};
+  const excluded = {
+    'cancelled',
+    'canceled',
+    'refunded',
+    'returned',
+    'returned_to_merchant',
+    'refund_pending',
+    'return_pending',
+    'payment_rejected',
+    'problem',
+  };
+  final st = o.status.trim().toLowerCase();
+  final fs = asString(o.data['fulfillmentStage']).trim().toLowerCase();
+  final ws = asString(o.data['workflowStatus']).trim().toLowerCase();
+  if (excluded.contains(st) ||
+      excluded.contains(fs) ||
+      excluded.contains(ws)) {
+    return false;
+  }
+  if (o.data['refunded'] == true) return false;
+  final rs = asString(o.data['refundStatus']).trim().toLowerCase();
+  if (rs == 'refunded' || rs == 'completed') return false;
+  return done.contains(st) || done.contains(fs) || done.contains(ws);
+}
+
+/// قيمة عناصر الطلب لكل قسم: من categories[cat].items ثم total/amount،
+/// وإلا تجميع items الخام حسب raw['category'].
+Map<String, double> orderCategoryAmounts(OrderRecord o) {
+  final out = <String, double>{};
+  final cats = o.categories;
+  for (final e in cats.entries) {
+    final key = e.key.toString().trim();
+    if (key.isEmpty) continue;
+    final data = asMap(e.value);
+    var sum = 0.0;
+    for (final raw in asList(data['items'])) {
+      if (raw is Map) {
+        final it = OrderItem(asMap(raw));
+        sum += it.price * it.qty;
+      }
+    }
+    if (sum <= 0) {
+      sum = firstNonZero([data['total'], data['amount'], data['subtotal']]);
+    }
+    if (sum > 0) out[key] = (out[key] ?? 0) + sum;
+  }
+  if (out.isEmpty) {
+    final orderCat = asString(
+      o.data['category'] ?? o.data['cat'] ?? o.data['categoryKey'],
+    ).trim();
+    for (final it in o.rawItems) {
+      final rawCatVal = it.raw['category'] ?? it.raw['cat'];
+      var rawCat = rawCatVal is Map
+          ? asString(asMap(rawCatVal)['key'] ?? asMap(rawCatVal)['name']).trim()
+          : asString(rawCatVal).trim();
+      if (rawCat.isEmpty) rawCat = orderCat;
+      final amt = it.price * it.qty;
+      if (rawCat.isEmpty || amt <= 0) continue;
+      out[rawCat] = (out[rawCat] ?? 0) + amt;
+    }
+  }
+  return out;
+}
+
+class _CatAccum {
+  _CatAccum(this.employeeId, this.employeeName);
+
+  final String employeeId;
+  final String employeeName;
+  double base = 0;
+  final List<String> categories = [];
+}
+
+/// النسب المتوقعة لكل الطلبات المؤهلة:
+/// - مدير كل قسم (cat_manager): نسبة [catManagerRate]% من قيمة عناصر قسمه.
+/// - مندوب التوصيل (delivery_mgr): مبلغ ثابت [deliveryManagerRate] لكل طلب.
+List<CommissionDraft> expectedOrderCommissions({
+  required List<OrderRecord> orders,
+  required List<UserRecord> users,
+  List<ReceiptRecord> receipts = const [],
+  double catManagerRate = kDefaultCatManagerRate,
+  double deliveryManagerRate = kDefaultDeliveryManagerRate,
+}) {
+  final out = <CommissionDraft>[];
+  final catManagers = users
+      .where((u) =>
+          u.role.trim() == 'cat_manager' &&
+          u.assignedCategory.trim().isNotEmpty &&
+          u.data['active'] != false)
+      .toList()
+    ..sort((a, b) => a.id.compareTo(b.id));
+  final deliveryManagers = users
+      .where(
+          (u) => u.role.trim() == 'delivery_mgr' && u.data['active'] != false)
+      .toList()
+    ..sort((a, b) => a.id.compareTo(b.id));
+
+  final receiptsByOrder = <String, List<ReceiptRecord>>{};
+  for (final r in receipts) {
+    final oid = r.orderId.trim();
+    if (oid.isEmpty) continue;
+    (receiptsByOrder[oid] ??= []).add(r);
+  }
+  for (final list in receiptsByOrder.values) {
+    list.sort((a, b) => (b.sentAt?.millisecondsSinceEpoch ?? 0)
+        .compareTo(a.sentAt?.millisecondsSinceEpoch ?? 0));
+  }
+
+  String nameOf(UserRecord? u, String fallback) {
+    if (u == null) return fallback;
+    final n = u.name.trim();
+    if (n.isNotEmpty) return n;
+    if (u.email.isNotEmpty) return u.email;
+    if (u.phone.isNotEmpty) return u.phone;
+    return fallback;
+  }
+
+  for (final o in orders) {
+    if (!isCommissionEligibleOrder(o)) continue;
+    final orderNumber =
+        asString(o.data['orderNumber'] ?? o.data['shortId']).trim();
+    final deliveredAt = firstDate([
+      o.data['deliveredAt'],
+      o.data['completedAt'],
+      o.data['fulfilledAt'],
+      o.data['updatedAt'],
+      o.data['createdAt'],
+    ]);
+    final orderReceipts = receiptsByOrder[o.id] ?? const <ReceiptRecord>[];
+
+    // ── مدراء الأقسام (نسبة من قيمة عناصر القسم) ──
+    if (catManagerRate > 0) {
+      final catAmounts = orderCategoryAmounts(o);
+      final perManager = <String, _CatAccum>{};
+      for (final entry in catAmounts.entries) {
+        final cat = entry.key;
+        final amt = entry.value;
+        if (amt < 1) continue;
+        final fam = categoryFamily(cat);
+        UserRecord? mgr;
+        for (final u in catManagers) {
+          if (u.assignedCategory.trim().toLowerCase() ==
+              cat.trim().toLowerCase()) {
+            mgr = u;
+            break;
+          }
+        }
+        if (mgr == null) {
+          for (final u in catManagers) {
+            if (categoryFamily(u.assignedCategory) == fam) {
+              mgr = u;
+              break;
+            }
+          }
+        }
+        if (mgr == null) continue;
+        final acc = perManager.putIfAbsent(
+          mgr.id,
+          () => _CatAccum(mgr.id, nameOf(mgr, 'مدير قسم')),
+        );
+        acc.base += amt;
+        if (!acc.categories.contains(cat)) acc.categories.add(cat);
+      }
+      for (final acc in perManager.values) {
+        final amount = (acc.base * catManagerRate / 100).roundToDouble();
+        if (amount < 1) continue;
+        out.add(CommissionDraft(
+          docId: '${o.id}_cat_${acc.employeeId}',
+          orderId: o.id,
+          orderNumber: orderNumber,
+          orderTotal: o.total,
+          employeeId: acc.employeeId,
+          employeeName: acc.employeeName,
+          employeeRole: 'cat_manager',
+          type: 'category',
+          amount: amount,
+          baseAmount: acc.base,
+          rate: catManagerRate,
+          category: acc.categories.join(' + '),
+          deliveredAt: deliveredAt,
+        ));
+      }
+    }
+
+    // ── مندوب التوصيل (مبلغ ثابت لكل طلب) ──
+    if (deliveryManagerRate > 0) {
+      var mgrId = asString(o.data['deliveryMgrId']).trim();
+      var mgrName = asString(o.data['deliveryMgrName']).trim();
+      if (mgrId.isEmpty) {
+        final info = asMap(o.data['deliveryInfo']);
+        mgrId = asString(info['assignedBy'] ?? info['deliveryMgrId']).trim();
+        if (mgrName.isEmpty) {
+          mgrName = asString(
+            info['assignedByName'] ??
+                info['deliveryMgrName'] ??
+                info['driverName'] ??
+                info['courierName'],
+          ).trim();
+        }
+      }
+      if (mgrId.isEmpty) {
+        for (final r in orderReceipts) {
+          final rid = r.deliveryMgrId.trim();
+          if (rid.isEmpty) continue;
+          mgrId = rid;
+          if (mgrName.isEmpty) mgrName = r.deliveryMgrName.trim();
+          break;
+        }
+      }
+      if (mgrId.isEmpty && deliveryManagers.length == 1) {
+        mgrId = deliveryManagers.first.id;
+        mgrName = nameOf(deliveryManagers.first, 'مندوب');
+      }
+      if (mgrId.isNotEmpty) {
+        UserRecord? mgr;
+        for (final u in users) {
+          if (u.id == mgrId) {
+            mgr = u;
+            break;
+          }
+        }
+        if (mgr != null) {
+          mgrName = nameOf(mgr, mgrName);
+        }
+        if (mgrName.isEmpty) {
+          for (final r in orderReceipts) {
+            if (r.deliveryMgrId.trim() == mgrId &&
+                r.deliveryMgrName.trim().isNotEmpty) {
+              mgrName = r.deliveryMgrName.trim();
+              break;
+            }
+          }
+        }
+        if (mgrName.isEmpty) mgrName = 'مندوب';
+        var receiptId = asString(o.data['receiptId']).trim();
+        if (receiptId.isEmpty) {
+          for (final r in orderReceipts) {
+            if (r.deliveryMgrId.trim() == mgrId) {
+              receiptId = r.id;
+              break;
+            }
+          }
+        }
+        final info = asMap(o.data['deliveryInfo']);
+        final baseAmount = firstNonZero([
+          info['deliveryFee'],
+          o.data['deliveryFee'],
+          o.data['shipping'],
+        ]);
+        out.add(CommissionDraft(
+          docId: '${o.id}_del_$mgrId',
+          orderId: o.id,
+          orderNumber: orderNumber,
+          orderTotal: o.total,
+          employeeId: mgrId,
+          employeeName: mgrName,
+          employeeRole: 'delivery_mgr',
+          type: 'delivery',
+          amount: deliveryManagerRate,
+          baseAmount: baseAmount,
+          rate: 0,
+          receiptId: receiptId,
+          deliveredAt: deliveredAt,
+        ));
+      }
+    }
+  }
+  return out;
 }
 
 List<EmployeeAccount> computeEmployeeAccounts({
@@ -685,6 +1170,8 @@ List<EmployeeAccount> computeEmployeeAccounts({
 
   final list = map.values.toList();
   list.sort((a, b) {
+    final n = b.netPosition.abs().compareTo(a.netPosition.abs());
+    if (n != 0) return n;
     final d = b.outstanding.compareTo(a.outstanding);
     if (d != 0) return d;
     final p = b.commissionsPending.compareTo(a.commissionsPending);

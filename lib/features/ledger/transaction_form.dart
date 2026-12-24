@@ -2,10 +2,38 @@ import 'package:flutter/material.dart';
 
 import '../../app/theme.dart';
 import '../../core/format.dart';
+import '../../data/accountant_calc.dart';
 import '../../data/models.dart';
 import '../../state/accountant_controller.dart';
 import '../../widgets/accountant_widgets.dart';
 import '../../widgets/common.dart';
+
+String _netText(double v) {
+  if (v > 0.5) return 'زيادة له ${formatInt(v)} ر.ي';
+  if (v < -0.5) return 'نقص عليه ${formatInt(v.abs())} ر.ي';
+  return 'متوازن (0 ر.ي)';
+}
+
+Color _netColor(double v) {
+  if (v > 0.5) return ChzColors.greenLight;
+  if (v < -0.5) return ChzColors.redLight;
+  return ChzColors.blueLight;
+}
+
+String _txEffectHint(String type) {
+  switch (type) {
+    case 'advance':
+      return 'السلفة تُسجَّل ديناً على الموظف فينقص مركزه.';
+    case 'deduction':
+      return 'الخصم يُخفّض ما على الموظف فيرتفع مركزه.';
+    case 'salary':
+      return 'الراتب المدفوع يُخفّض ما على الموظف فيرتفع مركزه.';
+    case 'paid':
+      return 'الدفعة/السداد تُخفّض ما على الموظف فيرتفع مركزه.';
+    default:
+      return '';
+  }
+}
 
 const List<String> kManualTxTypes = [
   'income',
@@ -241,6 +269,26 @@ class _TransactionFormState extends State<_TransactionForm> {
         ex.type,
     ];
     final currentType = typeOptions.contains(_type) ? _type : 'expense';
+    final amountNow =
+        double.tryParse(_amount.text.trim().replaceAll(',', '')) ?? 0;
+    final emp = widget.controller.employeeByUid[_userId];
+    const balanceTypes = {'advance', 'deduction', 'salary', 'paid'};
+    EmployeeBalanceProjection? proj;
+    if (emp != null &&
+        balanceTypes.contains(_type) &&
+        (ex == null || ex.userId == _userId)) {
+      proj = projectEmployeeBalance(
+        emp,
+        addType: _type,
+        addAmount: amountNow > 0 ? amountNow : 0,
+        removeType: ex != null && balanceTypes.contains(ex.type)
+            ? ex.type
+            : null,
+        removeAmount: ex != null && balanceTypes.contains(ex.type)
+            ? ex.amount
+            : 0,
+      );
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -347,7 +395,83 @@ class _TransactionFormState extends State<_TransactionForm> {
           textDirection: TextDirection.ltr,
           style: chzInputStyle,
           decoration: chzInput(hint: '0'),
+          onChanged: (_) => setState(() {}),
         ),
+        if (proj != null && emp != null) ...[
+          const SizedBox(height: 12),
+          ChzCard(
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+            radius: 12,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.balance_rounded,
+                        size: 16, color: ChzColors.amberLight),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        'أثر الحركة على رصيد ${emp.name}',
+                        style: const TextStyle(
+                          fontFamily: 'Tajawal',
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w900,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                SummaryLine(
+                  label: 'المركز الحالي',
+                  value: _netText(proj.beforeNet),
+                  valueColor: _netColor(proj.beforeNet),
+                ),
+                SummaryLine(
+                  label: 'المركز بعد الحفظ',
+                  value: _netText(proj.afterNet),
+                  bold: true,
+                  valueColor: _netColor(proj.afterNet),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  [
+                    _txEffectHint(_type),
+                    if (ex != null && ex.userId == _userId)
+                      'مع إزالة أثر الحركة السابقة (${txDisplayLabel(ex.type)} ${formatInt(ex.amount)} ر.ي).',
+                    if (amountNow > 0)
+                      proj.delta > 0.5
+                          ? 'النتيجة: يرتفع مركزه لصالحه بمقدار ${formatInt(proj.delta)} ر.ي.'
+                          : (proj.delta < -0.5
+                              ? 'النتيجة: ينخفض مركزه ويزيد ما عليه بمقدار ${formatInt(proj.delta.abs())} ر.ي.'
+                              : 'النتيجة: لا تغيير على مركزه.')
+                    else
+                      'أدخل المبلغ لمعاينة الأثر.',
+                  ].where((s) => s.trim().isNotEmpty).join('\n'),
+                  style: const TextStyle(
+                    fontFamily: 'Tajawal',
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                    color: ChzColors.violet,
+                    height: 1.6,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'النسب المستحقة ${formatInt(emp.commissionsPending)} ر.ي • السلف القائمة ${formatInt(emp.outstanding > 0 ? emp.outstanding : 0)} ر.ي',
+                  style: const TextStyle(
+                    fontFamily: 'Tajawal',
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                    color: ChzColors.violet,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
         const SizedBox(height: 12),
         const Text('السبب / الملاحظات', style: chzFieldLabel),
         const SizedBox(height: 6),

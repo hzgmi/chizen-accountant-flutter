@@ -23,6 +23,7 @@ class _ReceiptsViewState extends State<ReceiptsView> {
   Future<void> _confirmReceipt(BuildContext context, ReceiptRecord r) async {
     final c = AccountantScope.read(context);
     final rate = c.commissionRate;
+    final catRate = c.catCommissionRate;
     final ok = await showConfirmDialog(
       context,
       title: 'تأكيد السند واستلام المبلغ',
@@ -31,13 +32,15 @@ class _ReceiptsViewState extends State<ReceiptsView> {
           'سيتم:\n'
           '✅ إكمال الطلب #${r.orderRef}\n'
           '✅ اعتماد السند\n'
-          '💰 تسجيل عمولة ${formatInt(rate)} ر.ي للمندوب (إن كان محدداً)',
+          '💰 احتساب النسب تلقائياً وظهورها للمحاسب فوراً:\n'
+          '   • نسبة التوصيل ${formatInt(rate)} ر.ي للمندوب\n'
+          '   • نسبة مدير القسم ${formatInt(catRate)}% من قيمة عناصر قسمه',
       confirmLabel: 'تأكيد السند',
     );
     if (!ok || !context.mounted) return;
     final err = await c.confirmReceipt(r, rate);
     if (!context.mounted) return;
-    showChzSnack(context, err ?? '✅ تم تأكيد السند وتسجيل العمولة', error: err != null);
+    showChzSnack(context, err ?? '✅ تم تأكيد السند واحتساب النسب تلقائياً', error: err != null);
   }
 
   Future<void> _disputeReceipt(BuildContext context, ReceiptRecord r) async {
@@ -55,32 +58,33 @@ class _ReceiptsViewState extends State<ReceiptsView> {
     final c = AccountantScope.read(context);
     final ok = await showConfirmDialog(
       context,
-      title: 'صرف العمولة',
+      title: 'صرف النسبة',
       message: 'صرف ${cm.title} بمبلغ ${formatInt(cm.amount)} ر.ي'
           '${cm.employeeName.isNotEmpty ? ' للموظف ${cm.employeeName}' : ''}'
           '${cm.orderRef.isNotEmpty ? ' عن الطلب #${cm.orderRef}' : ''}؟\n\n'
-          'سيتم تسجيلها كمصروف مدفوع في الحركات المالية.',
-      confirmLabel: 'صرف العمولة',
+          'سيتم تسجيلها كمصروف مدفوع في الحركات المالية،\n'
+          'وتُحوَّل من «نسب مستحقة» إلى «نسب مصروفة»، فينخفض مركز الموظف (الزيادة له) بمقدار ${formatInt(cm.amount)} ر.ي.',
+      confirmLabel: 'صرف النسبة',
     );
     if (!ok || !context.mounted) return;
     final err = await c.payCommission(cm);
     if (!context.mounted) return;
-    showChzSnack(context, err ?? '✅ تم صرف العمولة', error: err != null);
+    showChzSnack(context, err ?? '✅ تم صرف النسبة', error: err != null);
   }
 
   Future<void> _cancelCommission(BuildContext context, CommissionRecord cm) async {
     final c = AccountantScope.read(context);
     final ok = await showConfirmDialog(
       context,
-      title: 'إلغاء العمولة',
+      title: 'إلغاء النسبة',
       message: 'إلغاء ${cm.title} بمبلغ ${formatInt(cm.amount)} ر.ي؟',
-      confirmLabel: 'إلغاء العمولة',
+      confirmLabel: 'إلغاء النسبة',
       danger: true,
     );
     if (!ok || !context.mounted) return;
     final err = await c.cancelCommission(cm);
     if (!context.mounted) return;
-    showChzSnack(context, err ?? '✅ تم إلغاء العمولة', error: err != null);
+    showChzSnack(context, err ?? '✅ تم إلغاء النسبة', error: err != null);
   }
 
   @override
@@ -90,7 +94,7 @@ class _ReceiptsViewState extends State<ReceiptsView> {
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
       children: [
         const Text(
-          'السندات والعمولات',
+          'السندات والنسب',
           style: TextStyle(
             fontFamily: 'Tajawal',
             fontSize: 20,
@@ -100,7 +104,7 @@ class _ReceiptsViewState extends State<ReceiptsView> {
         ),
         const SizedBox(height: 3),
         const Text(
-          'مراجعة سندات التحصيل والدفع وتأكيدها، ومتابعة عمولات الموظفين وصرفها',
+          'مراجعة سندات التحصيل والدفع وتأكيدها، ومتابعة «النسب» المستحقة للموظفين وصرفها',
           style: TextStyle(
             fontFamily: 'Tajawal',
             fontSize: 11.5,
@@ -121,7 +125,7 @@ class _ReceiptsViewState extends State<ReceiptsView> {
             const SizedBox(width: 8),
             Expanded(
               child: _SegTab(
-                label: '💰 العمولات (${c.commissions.where((x) => x.isUnpaid).length} مستحقة)',
+                label: '💰 النسب (${c.commissions.where((x) => x.isUnpaid).length} مستحقة)',
                 active: _segment == 1,
                 onTap: () => setState(() => _segment = 1),
               ),
@@ -156,7 +160,7 @@ class _ReceiptsViewState extends State<ReceiptsView> {
     return [
       const InfoBanner(
         icon: Icons.info_outline_rounded,
-        text: 'تأكيد السند يُكمل الطلب المرتبط به تلقائياً ويسجّل عمولة للمندوب حسب نسبة العمولة في إعدادات التطبيق. الاعتراض يُبلغ المندوب ويسجّل السبب على السند.',
+        text: 'تأكيد السند يُكمل الطلب المرتبط به تلقائياً، ثم تُحتسب «النسب» فوراً وتظهر للمحاسب: نسبة توصيل ثابتة للمندوب + نسبة مدير القسم من قيمة عناصر قسمه في الطلب. الاعتراض يُبلغ المندوب ويسجّل السبب على السند.',
       ),
       const SizedBox(height: 10),
       SingleChildScrollView(
@@ -248,7 +252,7 @@ class _ReceiptsViewState extends State<ReceiptsView> {
     return [
       const InfoBanner(
         icon: Icons.info_outline_rounded,
-        text: 'العمولات المستحقة تُعتبر مصروفاً على التطبيق عند استحقاقها، ولا تُحتسب مرة ثانية عند صرفها. عند الصرف يُسجَّل مبلغ العمولة كدفعة للموظف في السجل المالي.',
+        text: '«النسب» تُنشأ تلقائياً بمجرد تسليم/اكتمال الطلب: نسبة توصيل ثابتة للمندوب + نسبة مدير القسم من قيمة عناصر قسمه. تُعتبر مصروفاً على التطبيق عند استحقاقها ولا تُحتسب مرة ثانية عند صرفها؛ عند الصرف تُسجَّل كدفعة للموظف وتُخصم من مركزه تلقائياً.',
       ),
       const SizedBox(height: 10),
       Row(
@@ -269,7 +273,7 @@ class _ReceiptsViewState extends State<ReceiptsView> {
                   ),
                   const SizedBox(height: 2),
                   const Text(
-                    'عمولات مستحقة',
+                    'نسب مستحقة',
                     style: TextStyle(
                       fontFamily: 'Tajawal',
                       fontSize: 10.5,
@@ -298,7 +302,7 @@ class _ReceiptsViewState extends State<ReceiptsView> {
                   ),
                   const SizedBox(height: 2),
                   const Text(
-                    'عمولات مصروفة',
+                    'نسب مصروفة',
                     style: TextStyle(
                       fontFamily: 'Tajawal',
                       fontSize: 10.5,
@@ -344,7 +348,7 @@ class _ReceiptsViewState extends State<ReceiptsView> {
       if (list.isEmpty)
         const EmptyState(
           icon: '💰',
-          text: 'لا توجد عمولات في هذا التصنيف.',
+          text: 'لا توجد نسب في هذا التصنيف.',
         )
       else
         for (final cm in list)
@@ -492,7 +496,7 @@ class _ReceiptCard extends StatelessWidget {
                           ToneBadge(label: r.statusLabel, tone: r.statusTone),
                           if (r.status == 'confirmed' && r.commissionAmount > 0)
                             ToneBadge(
-                              label: 'عمولة ${formatInt(r.commissionAmount)} ر.ي',
+                              label: 'نسبة ${formatInt(r.commissionAmount)} ر.ي',
                               tone: 'violet',
                             ),
                         ],
@@ -682,7 +686,7 @@ class _CommissionCard extends StatelessWidget {
                         icon: Icons.payments_rounded,
                         size: 32,
                         iconSize: 16,
-                        tooltip: 'صرف العمولة',
+                        tooltip: 'صرف النسبة',
                         color: ChzColors.greenLight,
                         background: const Color(0x2622C55E),
                         borderColor: const Color(0x5522C55E),
@@ -694,7 +698,7 @@ class _CommissionCard extends StatelessWidget {
                           icon: Icons.close_rounded,
                           size: 32,
                           iconSize: 16,
-                          tooltip: 'إلغاء العمولة',
+                          tooltip: 'إلغاء النسبة',
                           color: ChzColors.redLight,
                           background: const Color(0x26EF4444),
                           borderColor: const Color(0x55EF4444),

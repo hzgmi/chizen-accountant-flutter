@@ -430,6 +430,13 @@ class AccountantService {
     if (id.trim().isEmpty) return 'المعاملة غير موجودة';
     if (amount <= 0) return 'المبلغ يجب أن يكون أكبر من صفر';
     try {
+      final snap = await db.collection('transactions').doc(id).get();
+      if (snap.exists &&
+          asString((snap.data() ?? const <String, dynamic>{})['commissionId'])
+              .trim()
+              .isNotEmpty) {
+        return 'هذه الحركة ناتجة عن صرف نسبة — تُدار من سجل النسب ولا يمكن تعديلها من هنا';
+      }
       await db.collection('transactions').doc(id).update(<String, dynamic>{
         'type': type.trim(),
         'userId': userId.trim(),
@@ -449,6 +456,13 @@ class AccountantService {
   Future<String?> deleteTransaction(String id) async {
     if (id.trim().isEmpty) return 'المعاملة غير موجودة';
     try {
+      final snap = await db.collection('transactions').doc(id).get();
+      if (snap.exists &&
+          asString((snap.data() ?? const <String, dynamic>{})['commissionId'])
+              .trim()
+              .isNotEmpty) {
+        return 'هذه الحركة ناتجة عن صرف نسبة — لا يمكن حذفها من هنا (سجل النسب يحتفظ بها)';
+      }
       await db.collection('transactions').doc(id).delete();
       return null;
     } catch (e) {
@@ -552,47 +566,19 @@ class AccountantService {
           'accountantReviewStatus': 'confirmed',
         });
       }
-      if (receipt.deliveryMgrId.trim().isNotEmpty && amount > 0) {
-        final commRef = db.collection('commissions').doc();
-        batch.set(commRef, <String, dynamic>{
-          'employeeId': receipt.deliveryMgrId.trim(),
-          'employeeName': receipt.deliveryMgrName.trim(),
-          'employeeRole': 'delivery_mgr',
-          'orderId': receipt.orderId.trim(),
-          'orderNumber': receipt.orderNumber.trim(),
-          'amount': amount,
-          'commissionAmount': amount,
-          'currency': 'YER',
-          'type': 'delivery',
-          'status': 'earned',
-          'receiptId': receipt.id,
-          'createdAt': FieldValue.serverTimestamp(),
-          'earnedAt': FieldValue.serverTimestamp(),
-          'confirmedBy': actor.uid,
-        });
-      }
+      // لا تُنشأ أي عمولة عشوائية هنا؛ مزامنة النسب الموحّدة
+      // (syncOrderCommissions) تتولى إنشاء نسبة المندوب ونسب مدراء الأقسام
+      // بمعرّفات حتمية بعد إكمال الطلب، مع منع التكرار والإشعارات.
       await batch.commit();
 
       await _ignore(() => db.collection('audit_log').add(<String, dynamic>{
             'action': 'receipt_confirmed',
             'target': receipt.id,
-            'details': 'طلب #${receipt.orderRef} — عمولة ${formatPlain(amount)} ر.ي',
+            'details': 'طلب #${receipt.orderRef} — تأكيد واستلام ${formatPlain(receipt.total)} ر.ي (النسب تُحتسب آلياً)',
             'userId': actor.uid,
             'userName': actor.name,
             'createdAt': FieldValue.serverTimestamp(),
           }));
-      if (receipt.deliveryMgrId.trim().isNotEmpty) {
-        await _ignore(() => db.collection('notifications').add(<String, dynamic>{
-              'userId': receipt.deliveryMgrId.trim(),
-              'title': '💰 تم تأكيد عمولتك',
-              'body': 'طلب #${receipt.orderRef} — عمولة ${formatPlain(amount)} ر.ي',
-              'type': 'commission',
-              'event': 'commission_earned',
-              'icon': '💰',
-              'read': false,
-              'createdAt': FieldValue.serverTimestamp(),
-            }));
-      }
       if (receipt.customerId.trim().isNotEmpty) {
         await _ignore(() => db.collection('notifications').add(<String, dynamic>{
               'userId': receipt.customerId.trim(),
@@ -662,12 +648,148 @@ class AccountantService {
 
   // ───────────────────────── commissions ─────────────────────────
 
+  /// مزامنة «النسب» تلقائياً للطلبات المسلّمة/المكتملة (بدون انتظار):
+  /// - نسبة مدير القسم = [catManagerRate]% من قيمة عناصر قسمه في الطلب.
+  /// - نسبة المندوب = [deliveryManagerRate] ر.ي ثابتة لكل طلب.
+  ///
+  /// تُستخدم معرّفات مستندات حتمية (نفس commission-engine.js):
+  /// `${orderId}_cat_${managerId}` و`${orderId}_del_${deliveryMgrId}`،
+  /// وتُفحص العمولات الموجودة لنفس الطلب (حتى ذات المعرّفات العشوائية القديمة)
+  /// لمنع التكرار وعدم إحياء أي عمولة ملغاة. تُرجع عدد ما أُنشئ فعلياً.
+  Future<int> syncOrderCommissions({
+    required List<OrderRecord> orders,
+    required List<UserRecord> users,
+    required List<ReceiptRecord> receipts,
+    required List<CommissionRecord> commissions,
+    required AccountantProfile actor,
+    double catManagerRate = kDefaultCatManagerRate,
+    double deliveryManagerRate = kDefaultDeliveryManagerRate,
+  }) async {
+    final drafts = expectedOrderCommissions(
+      orders: orders,
+      users: users,
+      receipts: receipts,
+      catManagerRate: catManagerRate,
+      deliveryManagerRate: deliveryManagerRate,
+    );
+    if (drafts.isEmpty) return 0;
+
+    final existingIds = <String>{};
+    final existingKeys = <String>{};
+    void absorb(String id, Map<String, dynamic> data) {
+      final c = CommissionRecord(id: id, data: data);
+      final cid = c.id.trim();
+      if (cid.isNotEmpty) existingIds.add(cid);
+      final oid = c.orderId.trim();
+      final eid = c.employeeId.trim();
+      if (oid.isEmpty || eid.isEmpty) return;
+      final role = c.employeeRole.trim();
+      if (role.isNotEmpty) existingKeys.add('$oid|$eid|$role');
+      if (role.isEmpty) existingKeys.add('$oid|$eid|delivery_mgr');
+      if (c.type == 'delivery') existingKeys.add('$oid|$eid|delivery_mgr');
+      if (c.type == 'category') existingKeys.add('$oid|$eid|cat_manager');
+    }
+
+    for (final c in commissions) {
+      absorb(c.id, c.data);
+    }
+
+    // قراءة كل العمولات المرتبطة بطلباتنا مهما كان عمرها (لتغطية أكثر من 500
+    // عمولة أو عمولات قديمة بمعرّفات عشوائية).
+    final orderIds = drafts
+        .map((d) => d.orderId)
+        .where((s) => s.trim().isNotEmpty)
+        .toSet()
+        .toList();
+    for (var i = 0; i < orderIds.length; i += 10) {
+      final end = i + 10 > orderIds.length ? orderIds.length : i + 10;
+      final chunk = orderIds.sublist(i, end);
+      try {
+        final snap = await db
+            .collection('commissions')
+            .where('orderId', whereIn: chunk)
+            .get();
+        for (final doc in snap.docs) {
+          absorb(doc.id, doc.data());
+        }
+      } catch (_) {
+        // نتجاهل فشل الاستعلام ونعتمد على القائمة المحمّلة.
+      }
+    }
+
+    final pending = <CommissionDraft>[];
+    final seenKeys = <String>{};
+    for (final d in drafts) {
+      if (existingIds.contains(d.docId)) continue;
+      final key = '${d.orderId}|${d.employeeId}|${d.employeeRole}';
+      if (existingKeys.contains(key)) continue;
+      if (!seenKeys.add(key)) continue;
+      pending.add(d);
+    }
+    if (pending.isEmpty) return 0;
+
+    var created = 0;
+    for (final d in pending) {
+      try {
+        await db.collection('commissions').doc(d.docId).set(<String, dynamic>{
+          'orderId': d.orderId,
+          'orderNumber': d.orderNumber,
+          'employeeId': d.employeeId,
+          'employeeName': d.employeeName,
+          'employeeRole': d.employeeRole,
+          'category': d.category.isEmpty ? null : d.category,
+          'type': d.type,
+          'orderTotal': d.orderTotal,
+          'baseAmount': d.baseAmount,
+          'commissionRate': d.rate,
+          'commissionAmount': d.amount,
+          'amount': d.amount,
+          'currency': 'YER',
+          if (d.receiptId.isNotEmpty) 'receiptId': d.receiptId,
+          'status': 'earned',
+          if (d.deliveredAt != null)
+            'deliveredAt': Timestamp.fromDate(d.deliveredAt!),
+          'earnedAt': FieldValue.serverTimestamp(),
+          'createdAt': FieldValue.serverTimestamp(),
+          'updatedAt': FieldValue.serverTimestamp(),
+          'createdBy': actor.uid,
+          'source': 'accountant_app_auto',
+        });
+        created++;
+        await _ignore(() => db.collection('notifications').add(<String, dynamic>{
+              'userId': d.employeeId,
+              'title': '💰 نسبة جديدة مستحقة لك',
+              'body': '${d.title} — ${formatPlain(d.amount)} ر.ي'
+                  '${d.orderRef.isNotEmpty ? ' — طلب #${d.orderRef}' : ''}',
+              'type': 'commission',
+              'event': 'commission_earned',
+              'icon': '💰',
+              'read': false,
+              'createdAt': FieldValue.serverTimestamp(),
+            }));
+      } catch (_) {
+        // أخطاء الصلاحيات/الكتابة الفردية تُتجاهل بصمت وتُعاد في المزامنة التالية.
+      }
+    }
+    if (created > 0) {
+      await _ignore(() => db.collection('audit_log').add(<String, dynamic>{
+            'action': 'commissions_auto_synced',
+            'target': 'commissions',
+            'details': 'إنشاء $created نسبة تلقائياً من الطلبات المسلّمة/المكتملة',
+            'userId': actor.uid,
+            'userName': actor.name,
+            'createdAt': FieldValue.serverTimestamp(),
+          }));
+    }
+    return created;
+  }
+
   Future<String?> payCommission(CommissionRecord commission, AccountantProfile actor) async {
-    if (commission.id.isEmpty) return 'العمولة غير موجودة';
-    if (commission.isPaid) return 'هذه العمولة مصروفة مسبقاً';
-    if (commission.isCancelled) return 'هذه العمولة ملغاة';
+    if (commission.id.isEmpty) return 'النسبة غير موجودة';
+    if (commission.isPaid) return 'هذه النسبة مصروفة مسبقاً';
+    if (commission.isCancelled) return 'هذه النسبة ملغاة';
     final amount = commission.amount;
-    if (amount <= 0) return 'مبلغ العمولة غير صحيح';
+    if (amount <= 0) return 'مبلغ النسبة غير صحيح';
     try {
       final batch = db.batch();
       final txRef = db.collection('transactions').doc();
@@ -677,7 +799,7 @@ class AccountantService {
         'userName': commission.employeeName.isNotEmpty ? commission.employeeName : 'موظف',
         'userRole': commission.employeeRole.isNotEmpty ? commission.employeeRole : 'employee',
         'amount': amount,
-        'reason': 'صرف عمولة — ${commission.title}${commission.orderRef.isNotEmpty ? ' — طلب #${commission.orderRef}' : ''}',
+        'reason': 'صرف نسبة — ${commission.title}${commission.orderRef.isNotEmpty ? ' — طلب #${commission.orderRef}' : ''}',
         'commissionId': commission.id,
         'status': 'approved',
         'approvedBy': actor.uid,
@@ -696,7 +818,7 @@ class AccountantService {
       if (commission.employeeId.trim().isNotEmpty) {
         await _ignore(() => db.collection('notifications').add(<String, dynamic>{
               'userId': commission.employeeId.trim(),
-              'title': '💵 تم صرف عمولتك',
+              'title': '💵 تم صرف نسبتك',
               'body': '${commission.title} — ${formatPlain(amount)} ر.ي'
                   '${commission.orderRef.isNotEmpty ? ' — طلب #${commission.orderRef}' : ''}',
               'type': 'commission',
@@ -708,14 +830,14 @@ class AccountantService {
       }
       return null;
     } catch (e) {
-      return 'فشل صرف العمولة: ${friendlyError(e)}';
+      return 'فشل صرف النسبة: ${friendlyError(e)}';
     }
   }
 
   Future<String?> cancelCommission(CommissionRecord commission, AccountantProfile actor) async {
-    if (commission.id.isEmpty) return 'العمولة غير موجودة';
-    if (commission.isPaid) return 'لا يمكن إلغاء عمولة مصروفة';
-    if (commission.isCancelled) return 'العمولة ملغاة مسبقاً';
+    if (commission.id.isEmpty) return 'النسبة غير موجودة';
+    if (commission.isPaid) return 'لا يمكن إلغاء نسبة مصروفة';
+    if (commission.isCancelled) return 'النسبة ملغاة مسبقاً';
     try {
       await db.collection('commissions').doc(commission.id).update(<String, dynamic>{
         'status': 'cancelled',
@@ -725,7 +847,7 @@ class AccountantService {
       });
       return null;
     } catch (e) {
-      return 'فشل إلغاء العمولة: ${friendlyError(e)}';
+      return 'فشل إلغاء النسبة: ${friendlyError(e)}';
     }
   }
 }

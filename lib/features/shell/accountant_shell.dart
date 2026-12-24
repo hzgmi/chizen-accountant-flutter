@@ -91,7 +91,7 @@ String _tabTitle(ShellTab tab) {
     case ShellTab.debts:
       return 'المديونيات';
     case ShellTab.receipts:
-      return 'السندات والعمولات';
+      return 'السندات والنسب';
     case ShellTab.reports:
       return 'التقارير المالية';
     case ShellTab.settings:

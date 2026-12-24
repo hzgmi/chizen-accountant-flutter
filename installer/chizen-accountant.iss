@@ -1,6 +1,6 @@
 ; CHIZEN Accountant desktop installer (Windows x64) — built with Inno Setup 6.
 #define MyAppName "CHIZEN Accountant"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.1.0"
 #define MyAppPublisher "CHIZEN"
 #define MyAppExeName "CHIZENAccountant.exe"
 #define MyAppId "{{8B3F2C71-9D64-4E5A-B2A7-3F6C1D9E4A85}"

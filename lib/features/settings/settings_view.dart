@@ -154,7 +154,7 @@ class SettingsView extends StatelessWidget {
                 iconColor: ChzColors.violetSoft,
               ),
               SummaryLine(
-                label: 'السندات / العمولات',
+                label: 'السندات / النسب',
                 value: '${c.receipts.length} / ${c.commissions.length}',
                 icon: Icons.description_rounded,
                 iconColor: ChzColors.amberLight,
@@ -169,7 +169,7 @@ class SettingsView extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 16),
-        const SectionTitle('إعدادات العمولة'),
+        const SectionTitle('إعدادات النسب التلقائية'),
         const SizedBox(height: 10),
         ChzCard(
           padding: const EdgeInsets.all(14),
@@ -178,11 +178,11 @@ class SettingsView extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  const Icon(Icons.percent_rounded, color: ChzColors.goldLight, size: 20),
+                  const Icon(Icons.local_shipping_rounded, color: ChzColors.goldLight, size: 20),
                   const SizedBox(width: 8),
                   const Expanded(
                     child: Text(
-                      'عمولة تأكيد السند للمندوب',
+                      'نسبة توصيل المندوب (لكل طلب)',
                       style: TextStyle(
                         fontFamily: 'Tajawal',
                         fontSize: 13,
@@ -202,9 +202,36 @@ class SettingsView extends StatelessWidget {
                   ),
                 ],
               ),
+              const Divider(height: 18, color: ChzColors.borderSoft),
+              Row(
+                children: [
+                  const Icon(Icons.percent_rounded, color: ChzColors.greenLight, size: 20),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text(
+                      'نسبة مدير القسم (من قيمة عناصر قسمه)',
+                      style: TextStyle(
+                        fontFamily: 'Tajawal',
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    '${c.catCommissionRate.toStringAsFixed(c.catCommissionRate == c.catCommissionRate.roundToDouble() ? 0 : 1)}%',
+                    style: const TextStyle(
+                      fontFamily: 'Tajawal',
+                      fontSize: 16,
+                      fontWeight: FontWeight.w900,
+                      color: ChzColors.greenLight,
+                    ),
+                  ),
+                ],
+              ),
               const SizedBox(height: 8),
               const Text(
-                'تُقرأ النسبة من إعدادات التطبيق (config/settings.commission_rates.delivery_mgr ثم config/commission_rates.delivery_mgr). تعديل الإعدادات متاح من لوحة الإدارة العامة فقط، وعند عدم وجود قيمة يُستخدم الافتراضي 10 ر.ي.',
+                'تُقرأ النسب من إعدادات التطبيق (commission_rates.delivery_mgr و commission_rates.cat_manager) مع القيم الافتراضية 10 ر.ي للمندوب و5% لمدير القسم. تعديل الإعدادات متاح من لوحة الإدارة العامة فقط، وتُحتسب النسب تلقائياً بمجرد تسليم/اكتمال الطلب.',
                 style: TextStyle(
                   fontFamily: 'Tajawal',
                   fontSize: 11,
@@ -241,7 +268,13 @@ class SettingsView extends StatelessWidget {
         const SizedBox(height: 10),
         const InfoBanner(
           icon: Icons.admin_panel_settings_rounded,
-          text: 'إنشاء حسابات دخول الموظفين أو تعديلها أو إيقافها يتم من لوحة الإدارة العامة بواسطة المدير العام فقط (قواعد الأمان لا تسمح للمحاسب بكتابة مجموعة المستخدمين أو المشرفين). تطبيق المحاسب يسجّل الجانب المالي لكل موظف: السلف، الخصومات، الرواتب، الدفعات، والعمولات.',
+          text: 'إنشاء حسابات دخول الموظفين أو تعديلها أو إيقافها يتم من لوحة الإدارة العامة بواسطة المدير العام فقط (قواعد الأمان لا تسمح للمحاسب بكتابة مجموعة المستخدمين أو المشرفين). تطبيق المحاسب يسجّل الجانب المالي لكل موظف: السلف، الخصومات، الرواتب، الدفعات، والنسب.',
+        ),
+        const SizedBox(height: 8),
+        InfoBanner(
+          icon: Icons.auto_awesome_rounded,
+          tone: 'green',
+          text: '«النسب» تُحتسب تلقائياً بمجرد تسليم/اكتمال الطلب: نسبة توصيل ثابتة ${formatInt(c.commissionRate)} ر.ي للمندوب لكل طلب، ونسبة ${formatInt(c.catCommissionRate)}% من قيمة عناصر قسمه لمدير القسم. تُزامَن دورياً وتُحدَّث عند العودة للتطبيق دون تدخل يدوي.',
         ),
         const SizedBox(height: 8),
         const InfoBanner(
@@ -270,7 +303,7 @@ class SettingsView extends StatelessWidget {
               ),
               SummaryLine(
                 label: 'الإصدار',
-                value: '1.0.0',
+                value: '1.1.0',
                 icon: Icons.info_outline_rounded,
               ),
               SummaryLine(

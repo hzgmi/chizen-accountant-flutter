@@ -154,6 +154,15 @@ class DashboardView extends StatelessWidget {
                 accent: ChzColors.purple,
                 accent2: ChzColors.pink,
               ),
+              KpiCard(
+                icon: '💸',
+                value: '${formatInt(c.unpaidCommissionsTotal)} ر.ي',
+                label: 'نسب مستحقة للموظفين',
+                trend:
+                    'زيادة لهم ${formatInt(c.employeeCreditTotal)} • عليهم ${formatInt(c.employeeDebtTotal)}',
+                accent: ChzColors.green,
+                accent2: const Color(0xFF16A34A),
+              ),
             ],
           ),
           const SizedBox(height: 16),
@@ -206,7 +215,7 @@ class DashboardView extends StatelessWidget {
                   valueColor: ChzColors.redLight,
                 ),
                 SummaryLine(
-                  label: '(−) عمولات مستحقة',
+                  label: '(−) نسب مستحقة (عمولات)',
                   value: '${formatInt(s.commissionsExpense)} ر.ي',
                   valueColor: ChzColors.redLight,
                 ),
@@ -261,10 +270,24 @@ class DashboardView extends StatelessWidget {
                   valueColor: ChzColors.redLight,
                 ),
                 SummaryLine(
-                  label: 'عمولات مستحقة غير مصروفة',
+                  label: 'نسب مستحقة غير مصروفة للموظفين',
                   value: '${formatInt(c.unpaidCommissionsTotal)} ر.ي',
                   icon: Icons.savings_rounded,
                   iconColor: ChzColors.greenLight,
+                ),
+                SummaryLine(
+                  label: 'زيادة مستحقة للموظفين (لهم)',
+                  value: '${formatInt(c.employeeCreditTotal)} ر.ي',
+                  icon: Icons.trending_up_rounded,
+                  iconColor: ChzColors.greenLight,
+                  valueColor: ChzColors.greenLight,
+                ),
+                SummaryLine(
+                  label: 'نقص/مستحق على الموظفين (عليهم)',
+                  value: '${formatInt(c.employeeDebtTotal)} ر.ي',
+                  icon: Icons.trending_down_rounded,
+                  iconColor: ChzColors.redLight,
+                  valueColor: ChzColors.redLight,
                 ),
                 SummaryLine(
                   label: 'سندات بانتظار المراجعة (${c.pendingReceiptsCount})',

@@ -94,10 +94,19 @@ const Map<String, String> kCatNames = {
   'beauty': 'جمال وعطور',
   'kids_sports': 'أطفال ورياضية',
   'home': 'منزل وأثاث',
+  'jewelry_accessories': 'مجوهرات وإكسسوارات',
   'supermarket': 'السوبر ماركت',
+  'home_projects': 'المشاريع المنزلية',
+  'restaurants': 'المطاعم',
+  'fast_food': 'الوجبات السريعة',
+  'cafes': 'المقاهي',
+  'supermarkets': 'السوبر ماركت (شيزن فود)',
+  'pharmacies': 'الصيدليات',
+  'bakeries': 'المخابز',
   'kids': 'أطفال',
   'sports': 'رياضية',
   'tools': 'أدوات',
+  'other': 'أخرى',
 };
 
 /// خيارات نموذج الموظف (نفس خيارات dashboard.html).
@@ -109,7 +118,9 @@ const List<String> kCatFormOptions = [
   'beauty',
   'kids_sports',
   'home',
+  'jewelry_accessories',
   'supermarket',
+  'home_projects',
 ];
 
 const Map<String, String> kEmployeeRoleLabels = {
@@ -800,6 +811,7 @@ const Map<String, String> kTxTypeLabels = {
   'advance': 'تقدمة',
   'deduction': 'خصم',
   'paid': 'دفعة',
+  'salary': 'راتب',
   'expense': 'مصروف',
   'income': 'إيراد',
   'supplier_due': 'دين مورد',
@@ -816,6 +828,8 @@ String txTypeColorHex(String type) {
       return '#EF4444';
     case 'paid':
       return '#22C55E';
+    case 'salary':
+      return '#06B6D4';
     case 'expense':
       return '#EC4899';
     case 'income':
@@ -864,7 +878,9 @@ const List<MerchantActivityOption> kMerchantActivities = [
   MerchantActivityOption(key: 'shoes_bags', label: 'الأحذية والحقائب', emoji: '👟', category: 'shoes_bags', defaultSubcat: 'men_shoes'),
   MerchantActivityOption(key: 'kids_sports', label: 'الأطفال والرياضة', emoji: '🧸', category: 'kids_sports', defaultSubcat: 'kids_toys'),
   MerchantActivityOption(key: 'home', label: 'المنزل والأثاث', emoji: '🏠', category: 'home', defaultSubcat: 'home_tools'),
+  MerchantActivityOption(key: 'jewelry_accessories', label: 'المجوهرات والإكسسوارات', emoji: '💍', category: 'jewelry_accessories', defaultSubcat: 'rings'),
   MerchantActivityOption(key: 'supermarket', label: 'السوبر ماركت', emoji: '🛒', category: 'supermarket', defaultSubcat: 'food'),
+  MerchantActivityOption(key: 'home_projects', label: 'المشاريع المنزلية', emoji: '🏠', category: 'home_projects', defaultSubcat: 'homemade_food'),
 ];
 
 MerchantActivityOption? merchantActivityByKey(String key) {
@@ -893,6 +909,14 @@ MerchantActivityOption? merchantActivityByKey(String key) {
     case 'food':
     case 'groceries':
       return merchantActivityByKey('supermarket');
+    case 'jewelry':
+    case 'jewelry_accessories':
+      return merchantActivityByKey('jewelry_accessories');
+    case 'home_projects':
+    case 'home_project':
+    case 'home_business':
+    case 'homemade':
+      return merchantActivityByKey('home_projects');
     default:
       return null;
   }
@@ -1097,6 +1121,7 @@ const List<SupplierCat> kSupplierCats = [
   SupplierCat('beauty', 'جمال وعطور', '💄'),
   SupplierCat('kids_sports', 'أطفال ورياضية', '⚽'),
   SupplierCat('home', 'منزل وأثاث', '🛋️'),
+  SupplierCat('jewelry_accessories', 'مجوهرات وإكسسوارات', '💍'),
   SupplierCat('supermarket', 'السوبر ماركت', '🛒'),
 ];
 

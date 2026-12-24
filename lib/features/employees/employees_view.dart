@@ -21,6 +21,39 @@ Future<void> _addForEmployee(BuildContext context, String uid, String type) asyn
   showChzSnack(context, '✅ تم حفظ حركة ${txDisplayLabel(type)}');
 }
 
+Future<void> _payEmployeeCommission(BuildContext context, CommissionRecord cm) async {
+  final c = AccountantScope.read(context);
+  final ok = await showConfirmDialog(
+    context,
+    title: 'صرف النسبة',
+    message: 'صرف ${cm.title} بمبلغ ${formatInt(cm.amount)} ر.ي'
+        '${cm.orderRef.isNotEmpty ? ' عن الطلب #${cm.orderRef}' : ''}؟\n\n'
+        'سيتم تسجيلها كمصروف مدفوع في الحركات المالية،\n'
+        'وتُحوَّل من «نسب مستحقة» إلى «نسب مصروفة»، فينخفض مركز الموظف (الزيادة له) بمقدار ${formatInt(cm.amount)} ر.ي.',
+    confirmLabel: 'صرف النسبة',
+  );
+  if (!ok || !context.mounted) return;
+  final err = await c.payCommission(cm);
+  if (!context.mounted) return;
+  showChzSnack(context, err ?? '✅ تم صرف النسبة', error: err != null);
+}
+
+Future<void> _cancelEmployeeCommission(BuildContext context, CommissionRecord cm) async {
+  final c = AccountantScope.read(context);
+  final ok = await showConfirmDialog(
+    context,
+    title: 'إلغاء النسبة',
+    message: 'إلغاء ${cm.title} بمبلغ ${formatInt(cm.amount)} ر.ي؟\n\n'
+        'سيُعاد حساب مركز الموظف (الزيادة/النقص) تلقائياً.',
+    confirmLabel: 'إلغاء النسبة',
+    danger: true,
+  );
+  if (!ok || !context.mounted) return;
+  final err = await c.cancelCommission(cm);
+  if (!context.mounted) return;
+  showChzSnack(context, err ?? '✅ تم إلغاء النسبة', error: err != null);
+}
+
 class EmployeesView extends StatefulWidget {
   const EmployeesView({super.key});
 
@@ -57,6 +90,12 @@ class _EmployeesViewState extends State<EmployeesView> {
     final totalPendingCommissions =
         all.fold(0.0, (a, e) => a + e.commissionsPending);
     final totalPayroll = all.fold(0.0, (a, e) => a + e.staffExpense);
+    final totalCredit = all
+        .where((e) => e.netPosition > 0.5)
+        .fold(0.0, (a, e) => a + e.netPosition);
+    final totalDebt = all
+        .where((e) => e.netPosition < -0.5)
+        .fold(0.0, (a, e) => a - e.netPosition);
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
@@ -72,7 +111,7 @@ class _EmployeesViewState extends State<EmployeesView> {
         ),
         const SizedBox(height: 3),
         const Text(
-          'السلف والخصومات والرواتب والعمولات لكل موظف — اضغط على الموظف لعرض كشف حسابه الكامل',
+          'السلف والخصومات والرواتب والنسب لكل موظف — كل عملية تُحدّث الزيادة/النقص تلقائياً',
           style: TextStyle(
             fontFamily: 'Tajawal',
             fontSize: 11.5,
@@ -83,7 +122,7 @@ class _EmployeesViewState extends State<EmployeesView> {
         const SizedBox(height: 12),
         const InfoBanner(
           icon: Icons.info_outline_rounded,
-          text: 'حسابات الدخول للموظفين (إنشاء/تعديل/حذف) تُدار من لوحة الإدارة العامة بواسطة المدير العام. هنا يُسجَّل الجانب المالي فقط: السلف، الخصومات، الرواتب، الدفعات، والعمولات.',
+          text: '«النسب» تُحتسب تلقائياً بمجرد تسليم/اكتمال الطلب: نسبة قسم لمدراء الأقسام + نسبة توصيل للمندوب. حسابات الدخول للموظفين تُدار من لوحة الإدارة العامة، وهنا يُسجَّل الجانب المالي فقط.',
         ),
         const SizedBox(height: 12),
         ResponsiveGrid(
@@ -95,7 +134,7 @@ class _EmployeesViewState extends State<EmployeesView> {
             _StatBox(
               label: 'سلف قائمة',
               value: formatInt(totalAdvances),
-              color: ChzColors.redLight,
+              color: ChzColors.amberLight,
             ),
             _StatBox(
               label: 'رواتب ومدفوعات',
@@ -103,9 +142,19 @@ class _EmployeesViewState extends State<EmployeesView> {
               color: ChzColors.blueLight,
             ),
             _StatBox(
-              label: 'عمولات مستحقة',
+              label: 'نسب مستحقة',
               value: formatInt(totalPendingCommissions),
               color: ChzColors.greenLight,
+            ),
+            _StatBox(
+              label: 'زيادة للموظفين (لهم)',
+              value: formatInt(totalCredit),
+              color: ChzColors.greenLight,
+            ),
+            _StatBox(
+              label: 'نقص/مستحق عليهم',
+              value: formatInt(totalDebt),
+              color: ChzColors.redLight,
             ),
           ],
         ),
@@ -196,7 +245,6 @@ class _EmployeeCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final owes = emp.outstanding > 0.01;
-    final overpaid = emp.outstanding < -0.01;
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Material(
@@ -261,18 +309,21 @@ class _EmployeeCard extends StatelessWidget {
                         ],
                       ),
                     ),
-                    if (owes)
+                    if (emp.hasNetCredit)
                       ToneBadge(
-                        label: 'عليه ${formatInt(emp.outstanding)} ر.ي',
+                        label: 'زيادة له ${formatInt(emp.netPosition)} ر.ي',
+                        tone: 'green',
+                      )
+                    else if (emp.hasNetDebt)
+                      ToneBadge(
+                        label: 'نقص عليه ${formatInt(emp.netPosition.abs())} ر.ي',
                         tone: 'red',
                       )
-                    else if (overpaid)
-                      ToneBadge(
-                        label: 'مدفوع زيادة ${formatInt(emp.outstanding.abs())}',
-                        tone: 'blue',
-                      )
                     else
-                      const ToneBadge(label: 'لا سلف قائمة', tone: 'green'),
+                      ToneBadge(
+                        label: emp.hasActivity ? 'الحساب متوازن' : 'لا حركات',
+                        tone: 'blue',
+                      ),
                   ],
                 ),
                 const SizedBox(height: 10),
@@ -301,13 +352,34 @@ class _EmployeeCard extends StatelessWidget {
                     ),
                     Expanded(
                       child: _MiniCol(
-                        label: 'عمولات مستحقة',
+                        label: 'النسب المستحقة',
                         value: formatInt(emp.commissionsPending),
                         color: ChzColors.blueLight,
                       ),
                     ),
+                    Expanded(
+                      child: _MiniCol(
+                        label: 'النسب المصروفة',
+                        value: formatInt(emp.commissionsPaid),
+                        color: ChzColors.cyan,
+                      ),
+                    ),
                   ],
                 ),
+                if (owes || emp.commissionsPending > 0.5) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    owes
+                        ? 'عليه سلف/مستحق ${formatInt(emp.outstanding > 0 ? emp.outstanding : 0)} ر.ي • نسب مستحقة ${formatInt(emp.commissionsPending)} ر.ي'
+                        : 'له نسب مستحقة ${formatInt(emp.commissionsPending)} ر.ي بلا سلف قائمة',
+                    style: const TextStyle(
+                      fontFamily: 'Tajawal',
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: ChzColors.violet,
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 10),
                 Wrap(
                   spacing: 6,
@@ -336,6 +408,17 @@ class _EmployeeCard extends StatelessWidget {
                       icon: Icons.payments_rounded,
                       color: ChzColors.greenLight,
                       onTap: () => _addForEmployee(context, emp.uid, 'paid'),
+                    ),
+                    _QuickChip(
+                      label: 'النسب',
+                      icon: Icons.savings_rounded,
+                      color: ChzColors.greenLight,
+                      onTap: () => showModalBottomSheet<void>(
+                        context: context,
+                        isScrollControlled: true,
+                        backgroundColor: Colors.transparent,
+                        builder: (_) => _CommissionsSheet(uid: emp.uid, fallback: emp),
+                      ),
                     ),
                     _QuickChip(
                       label: 'كشف الحساب',
@@ -454,37 +537,6 @@ class _EmployeeSheet extends StatelessWidget {
   final String uid;
   final EmployeeAccount fallback;
 
-  Future<void> _payCommission(BuildContext context, CommissionRecord cm) async {
-    final c = AccountantScope.read(context);
-    final ok = await showConfirmDialog(
-      context,
-      title: 'صرف العمولة',
-      message: 'صرف عمولة ${cm.title} بمبلغ ${formatInt(cm.amount)} ر.ي'
-          '${cm.orderRef.isNotEmpty ? ' عن الطلب #${cm.orderRef}' : ''}؟\n\n'
-          'سيتم تسجيلها كمصروف مدفوع في الحركات المالية.',
-      confirmLabel: 'صرف العمولة',
-    );
-    if (!ok || !context.mounted) return;
-    final err = await c.payCommission(cm);
-    if (!context.mounted) return;
-    showChzSnack(context, err ?? '✅ تم صرف العمولة', error: err != null);
-  }
-
-  Future<void> _cancelCommission(BuildContext context, CommissionRecord cm) async {
-    final c = AccountantScope.read(context);
-    final ok = await showConfirmDialog(
-      context,
-      title: 'إلغاء العمولة',
-      message: 'إلغاء عمولة ${cm.title} بمبلغ ${formatInt(cm.amount)} ر.ي؟',
-      confirmLabel: 'إلغاء العمولة',
-      danger: true,
-    );
-    if (!ok || !context.mounted) return;
-    final err = await c.cancelCommission(cm);
-    if (!context.mounted) return;
-    showChzSnack(context, err ?? '✅ تم إلغاء العمولة', error: err != null);
-  }
-
   @override
   Widget build(BuildContext context) {
     final c = AccountantScope.of(context);
@@ -501,6 +553,9 @@ class _EmployeeSheet extends StatelessWidget {
     final cms = c.commissions.where((x) => x.employeeId == uid).toList();
     final maxH = MediaQuery.of(context).size.height * 0.9;
     final owes = emp.outstanding > 0.01;
+    final netTone = emp.hasNetCredit
+        ? ChzColors.greenLight
+        : (emp.hasNetDebt ? ChzColors.redLight : ChzColors.blueLight);
     return Container(
       height: maxH,
       decoration: const BoxDecoration(
@@ -621,14 +676,38 @@ class _EmployeeSheet extends StatelessWidget {
                           valueColor: owes ? ChzColors.redLight : ChzColors.greenLight,
                         ),
                         SummaryLine(
-                          label: 'عمولات مستحقة (غير مصروفة)',
+                          label: 'النسب المستحقة (غير مصروفة)',
                           value: '${formatInt(emp.commissionsPending)} ر.ي',
                           valueColor: ChzColors.amberLight,
                         ),
                         SummaryLine(
-                          label: 'عمولات مصروفة',
+                          label: 'النسب المصروفة',
                           value: '${formatInt(emp.commissionsPaid)} ر.ي',
                           valueColor: ChzColors.greenLight,
+                        ),
+                        SummaryLine(
+                          label: emp.hasNetCredit
+                              ? 'الرصيد الصافي — زيادة له'
+                              : (emp.hasNetDebt
+                                  ? 'الرصيد الصافي — نقص عليه'
+                                  : 'الرصيد الصافي'),
+                          value: employeeNetLabel(emp.netPosition),
+                          bold: true,
+                          dividerBefore: true,
+                          valueColor: netTone,
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          'طريقة الحساب: المستحق عليه = السلف − (الخصومات + الرواتب + الدفعات الأخرى). '
+                          'الرصيد الصافي = النسب المستحقة − المستحق عليه. '
+                          'الراتب/الدفعة/الخصم يُخفّض ما عليه؛ السلفة تزيده؛ النسب المستحقة تزيد ما له.',
+                          style: const TextStyle(
+                            fontFamily: 'Tajawal',
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w600,
+                            color: ChzColors.violet,
+                            height: 1.6,
+                          ),
                         ),
                       ],
                     ),
@@ -666,22 +745,34 @@ class _EmployeeSheet extends StatelessWidget {
                         padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
                         onPressed: () => _addForEmployee(context, uid, 'paid'),
                       ),
+                      GradientButton(
+                        label: 'النسب',
+                        icon: Icons.savings_rounded,
+                        gradient: ChzColors.greenGradient,
+                        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+                        onPressed: () => showModalBottomSheet<void>(
+                          context: context,
+                          isScrollControlled: true,
+                          backgroundColor: Colors.transparent,
+                          builder: (_) => _CommissionsSheet(uid: uid, fallback: emp),
+                        ),
+                      ),
                     ],
                   ),
                   const SizedBox(height: 16),
-                  SectionTitle('سجل العمولات (${cms.length})'),
+                  SectionTitle('سجل النسب (${cms.length})'),
                   const SizedBox(height: 8),
                   if (cms.isEmpty)
                     const EmptyState(
                       icon: '💰',
-                      text: 'لا توجد عمولات مسجلة لهذا الموظف.',
+                      text: 'لا توجد نسب مسجلة لهذا الموظف — تُحتسب تلقائياً عند تسليم/اكتمال الطلبات.',
                       padding: EdgeInsets.symmetric(vertical: 18),
                     )
                   else
                     for (final cm in cms) _CommissionRow(
                       cm: cm,
-                      onPay: cm.isUnpaid ? () => _payCommission(context, cm) : null,
-                      onCancel: cm.isUnpaid ? () => _cancelCommission(context, cm) : null,
+                      onPay: cm.isUnpaid ? () => _payEmployeeCommission(context, cm) : null,
+                      onCancel: cm.isUnpaid ? () => _cancelEmployeeCommission(context, cm) : null,
                     ),
                   const SizedBox(height: 16),
                   SectionTitle('سجل الحركات المالية (${txs.length})'),
@@ -694,6 +785,175 @@ class _EmployeeSheet extends StatelessWidget {
                     )
                   else
                     for (final t in txs) TransactionCard(tx: t, showUser: false),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CommissionsSheet extends StatelessWidget {
+  const _CommissionsSheet({required this.uid, required this.fallback});
+
+  final String uid;
+  final EmployeeAccount fallback;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AccountantScope.of(context);
+    EmployeeAccount emp = fallback;
+    for (final e in c.employees) {
+      if (e.uid == uid) {
+        emp = e;
+        break;
+      }
+    }
+    final cms = c.commissions.where((x) => x.employeeId == uid).toList()
+      ..sort((a, b) {
+        final ua = a.isUnpaid ? 0 : (a.isPaid ? 1 : 2);
+        final ub = b.isUnpaid ? 0 : (b.isPaid ? 1 : 2);
+        if (ua != ub) return ua.compareTo(ub);
+        return (b.earnedAt?.millisecondsSinceEpoch ?? 0)
+            .compareTo(a.earnedAt?.millisecondsSinceEpoch ?? 0);
+      });
+    final maxH = MediaQuery.of(context).size.height * 0.88;
+    final netTone = emp.hasNetCredit
+        ? ChzColors.greenLight
+        : (emp.hasNetDebt ? ChzColors.redLight : ChzColors.blueLight);
+    return Container(
+      height: maxH,
+      decoration: const BoxDecoration(
+        gradient: ChzColors.cardGradient,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        border: Border(top: BorderSide(color: ChzColors.border)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Column(
+          children: [
+            const SizedBox(height: 10),
+            Container(
+              width: 42,
+              height: 4,
+              decoration: BoxDecoration(
+                color: ChzColors.violet.withValues(alpha: 0.35),
+                borderRadius: BorderRadius.circular(4),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 10, 8),
+              child: Row(
+                children: [
+                  const Icon(Icons.savings_rounded, color: ChzColors.greenLight, size: 22),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'نسب ${emp.name}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontFamily: 'Tajawal',
+                            fontSize: 16,
+                            fontWeight: FontWeight.w900,
+                            color: Colors.white,
+                          ),
+                        ),
+                        Text(
+                          roleDisplayName(emp.user.role),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontFamily: 'Tajawal',
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: ChzColors.violet,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  ChzIconButton(
+                    icon: Icons.close_rounded,
+                    tooltip: 'إغلاق',
+                    onTap: () => Navigator.of(context).pop(),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
+                children: [
+                  ChzCard(
+                    padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+                    child: Column(
+                      children: [
+                        SummaryLine(
+                          label: 'نسب مستحقة (غير مصروفة)',
+                          value: '${formatInt(emp.commissionsPending)} ر.ي',
+                          valueColor: ChzColors.amberLight,
+                        ),
+                        SummaryLine(
+                          label: 'نسب مصروفة',
+                          value: '${formatInt(emp.commissionsPaid)} ر.ي',
+                          valueColor: ChzColors.greenLight,
+                        ),
+                        SummaryLine(
+                          label: 'السلف / المستحق عليه',
+                          value: emp.outstanding > 0.01
+                              ? '${formatInt(emp.outstanding)} ر.ي'
+                              : (emp.outstanding < -0.01
+                                  ? 'مدفوع له زيادة ${formatInt(emp.outstanding.abs())} ر.ي'
+                                  : '0 ر.ي'),
+                          valueColor: emp.outstanding > 0.01
+                              ? ChzColors.redLight
+                              : ChzColors.greenLight,
+                        ),
+                        SummaryLine(
+                          label: emp.hasNetCredit
+                              ? 'المركز بعد المقابلة — زيادة له'
+                              : (emp.hasNetDebt
+                                  ? 'المركز بعد المقابلة — نقص عليه'
+                                  : 'المركز بعد المقابلة'),
+                          value: employeeNetLabel(emp.netPosition),
+                          bold: true,
+                          dividerBefore: true,
+                          valueColor: netTone,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  InfoBanner(
+                    icon: Icons.auto_awesome_rounded,
+                    text: 'تُحتسب النسب تلقائياً بمجرد تسليم/اكتمال الطلب: '
+                        'نسبة توصيل ${formatInt(c.commissionRate)} ر.ي للمندوب لكل طلب، '
+                        'ونسبة ${formatInt(c.catCommissionRate)}% من قيمة عناصر قسمه لمدير القسم. '
+                        'صرف النسبة يحوّلها من مستحقة إلى مصروفة وينخفض بها مركز الموظف.',
+                  ),
+                  const SizedBox(height: 12),
+                  SectionTitle('سجل النسب (${cms.length})'),
+                  const SizedBox(height: 8),
+                  if (cms.isEmpty)
+                    const EmptyState(
+                      icon: '💰',
+                      text: 'لا توجد نسب مسجلة بعد — ستظهر تلقائياً عند تسليم أول طلب.',
+                      padding: EdgeInsets.symmetric(vertical: 18),
+                    )
+                  else
+                    for (final cm in cms) _CommissionRow(
+                      cm: cm,
+                      onPay: cm.isUnpaid ? () => _payEmployeeCommission(context, cm) : null,
+                      onCancel: cm.isUnpaid
+                          ? () => _cancelEmployeeCommission(context, cm)
+                          : null,
+                    ),
                 ],
               ),
             ),
@@ -790,7 +1050,7 @@ class _CommissionRow extends StatelessWidget {
                       icon: Icons.payments_rounded,
                       size: 30,
                       iconSize: 15,
-                      tooltip: 'صرف العمولة',
+                      tooltip: 'صرف النسبة',
                       color: ChzColors.greenLight,
                       background: const Color(0x2622C55E),
                       borderColor: const Color(0x5522C55E),

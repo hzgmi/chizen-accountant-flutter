@@ -95,44 +95,44 @@ jobs:
           if (-not $iscc) { throw "ISCC.exe not found" }
           & $iscc "installer\chizen-accountant.iss"
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE" }
-          $setup = "installer-output\CHIZEN-Accountant-Setup-1.0.0.exe"
+          $setup = "installer-output\CHIZEN-Accountant-Setup-1.1.0.exe"
           if (-not (Test-Path $setup)) { throw "Installer not found: $setup" }
-          Compress-Archive -Path "dist\*" -DestinationPath "installer-output\CHIZEN-Accountant-1.0.0-windows-portable.zip" -Force
+          Compress-Archive -Path "dist\*" -DestinationPath "installer-output\CHIZEN-Accountant-1.1.0-windows-portable.zip" -Force
           Get-ChildItem installer-output
 
       - name: Upload installer artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: chizen-accountant-windows-1.0.0
+          name: chizen-accountant-windows-1.1.0
           path: |
-            installer-output/CHIZEN-Accountant-Setup-1.0.0.exe
-            installer-output/CHIZEN-Accountant-1.0.0-windows-portable.zip
+            installer-output/CHIZEN-Accountant-Setup-1.1.0.exe
+            installer-output/CHIZEN-Accountant-1.1.0-windows-portable.zip
           retention-days: 30
 
       - name: Publish GitHub Release (Windows)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0-accountant-windows
-          name: CHIZEN Accountant 1.0.0 — Windows Desktop
+          tag_name: v1.1.0-accountant-windows
+          name: CHIZEN Accountant 1.1.0 — Windows Desktop
           make_latest: false
           fail_on_unmatched_files: true
           body: |
-            نسخة CHIZEN Accountant 1.0.0 لسطح المكتب (Windows 64-bit) — تطبيق المحاسب المستقل.
+            نسخة CHIZEN Accountant 1.1.0 لسطح المكتب (Windows 64-bit) — تطبيق المحاسب المستقل.
 
-            - `CHIZEN-Accountant-Setup-1.0.0.exe` — مثبّت ويندوز (اختصارات سطح المكتب وقائمة ابدأ)
-            - `CHIZEN-Accountant-1.0.0-windows-portable.zip` — نسخة محمولة بدون تثبيت
+            - `CHIZEN-Accountant-Setup-1.1.0.exe` — مثبّت ويندوز (اختصارات سطح المكتب وقائمة ابدأ)
+            - `CHIZEN-Accountant-1.1.0-windows-portable.zip` — نسخة محمولة بدون تثبيت
 
             ملاحظات:
             - المثبّت غير موقّع رقمياً؛ قد يظهر تحذير SmartScreen — اختر «مزيد من المعلومات» ثم «تشغيل على أي حال».
             - يعمل على نفس قاعدة بيانات CHIZEN (Firestore `cheezan-app`) — لحسابات المحاسب (`accountant`) والمدير العام (`super_admin`).
             - مُحسّن للأجهزة القديمة (بدون AVX/BMI2 + دعم GLES2 للمعالجات الرسومية القديمة) ويعمل على شاشات 1366×768.
             - إصلاح انهيار ويندوز بعد تسجيل الدخول (تعطيل قنوات أحداث Firebase الأصلية + استقصاء دوري بدل الاشتراكات الحيّة).
-            - للتحقق من النسخة: يظهر في شاشة الإعدادات سطر «إصدار 2026-12-22 / accountant-1.0.0»، كما تُكتب سجلات التشخيص في `%LOCALAPPDATA%\CHIZENAccountant\diag.log`.
-            - يشمل: لوحة مالية شاملة (إيرادات، تكلفة البضاعة، مصروفات، صافي الربح)، سجل الحركات المالية، الموظفون والعمال وكشوف حساباتهم وعمولاتهم، المديونيات (الموردون + سلف الموظفين)، السندات والعمولات، التقارير المالية، والإعدادات.
+            - للتحقق من النسخة: يظهر في شاشة الإعدادات سطر «إصدار 2026-12-24 / accountant-1.1.0»، كما تُكتب سجلات التشخيص في `%LOCALAPPDATA%\CHIZENAccountant\diag.log`.
+            - يشمل: لوحة مالية شاملة (إيرادات، تكلفة البضاعة، مصروفات، صافي الربح)، سجل الحركات المالية، الموظفون والعمال وكشوف حساباتهم ونسبهم التلقائية، المديونيات (الموردون + سلف الموظفين)، السندات والنسب، التقارير المالية، والإعدادات.
             - لا يتضمن إنشاء أو إضافة موردين ولا قسم طلبات؛ إدارة الموردين وحسابات دخول الموظفين تبقى من لوحة الإدارة العامة.
           files: |
-            installer-output/CHIZEN-Accountant-Setup-1.0.0.exe
-            installer-output/CHIZEN-Accountant-1.0.0-windows-portable.zip
+            installer-output/CHIZEN-Accountant-Setup-1.1.0.exe
+            installer-output/CHIZEN-Accountant-1.1.0-windows-portable.zip
 
       - name: Mirror Windows files to public downloads repo
         if: env.HAS_MIRROR == '1'
@@ -140,24 +140,24 @@ jobs:
         with:
           repository: hzgmi/chizen-downloads
           token: ${{ secrets.PUBLIC_REPO_TOKEN }}
-          tag_name: v1.0.0-accountant-windows
-          name: CHIZEN Accountant 1.0.0 — Windows Desktop
+          tag_name: v1.1.0-accountant-windows
+          name: CHIZEN Accountant 1.1.0 — Windows Desktop
           make_latest: false
           fail_on_unmatched_files: true
           body: |
-            نسخة CHIZEN Accountant 1.0.0 لسطح المكتب (Windows 64-bit) — تطبيق المحاسب المستقل.
+            نسخة CHIZEN Accountant 1.1.0 لسطح المكتب (Windows 64-bit) — تطبيق المحاسب المستقل.
 
-            - `CHIZEN-Accountant-Setup-1.0.0.exe` — مثبّت ويندوز (اختصارات سطح المكتب وقائمة ابدأ)
-            - `CHIZEN-Accountant-1.0.0-windows-portable.zip` — نسخة محمولة بدون تثبيت
+            - `CHIZEN-Accountant-Setup-1.1.0.exe` — مثبّت ويندوز (اختصارات سطح المكتب وقائمة ابدأ)
+            - `CHIZEN-Accountant-1.1.0-windows-portable.zip` — نسخة محمولة بدون تثبيت
 
             ملاحظات:
             - المثبّت غير موقّع رقمياً؛ قد يظهر تحذير SmartScreen — اختر «مزيد من المعلومات» ثم «تشغيل على أي حال».
             - يعمل على نفس قاعدة بيانات CHIZEN (Firestore `cheezan-app`) — لحسابات المحاسب (`accountant`) والمدير العام (`super_admin`).
             - مُحسّن للأجهزة القديمة (بدون AVX/BMI2 + دعم GLES2 للمعالجات الرسومية القديمة) ويعمل على شاشات 1366×768.
             - إصلاح انهيار ويندوز بعد تسجيل الدخول (تعطيل قنوات أحداث Firebase الأصلية + استقصاء دوري بدل الاشتراكات الحيّة).
-            - للتحقق من النسخة: يظهر في شاشة الإعدادات سطر «إصدار 2026-12-22 / accountant-1.0.0»، كما تُكتب سجلات التشخيص في `%LOCALAPPDATA%\CHIZENAccountant\diag.log`.
-            - يشمل: لوحة مالية شاملة (إيرادات، تكلفة البضاعة، مصروفات، صافي الربح)، سجل الحركات المالية، الموظفون والعمال وكشوف حساباتهم وعمولاتهم، المديونيات (الموردون + سلف الموظفين)، السندات والعمولات، التقارير المالية، والإعدادات.
+            - للتحقق من النسخة: يظهر في شاشة الإعدادات سطر «إصدار 2026-12-24 / accountant-1.1.0»، كما تُكتب سجلات التشخيص في `%LOCALAPPDATA%\CHIZENAccountant\diag.log`.
+            - يشمل: لوحة مالية شاملة (إيرادات، تكلفة البضاعة، مصروفات، صافي الربح)، سجل الحركات المالية، الموظفون والعمال وكشوف حساباتهم ونسبهم التلقائية، المديونيات (الموردون + سلف الموظفين)، السندات والنسب، التقارير المالية، والإعدادات.
             - لا يتضمن إنشاء أو إضافة موردين ولا قسم طلبات؛ إدارة الموردين وحسابات دخول الموظفين تبقى من لوحة الإدارة العامة.
           files: |
-            installer-output/CHIZEN-Accountant-Setup-1.0.0.exe
-            installer-output/CHIZEN-Accountant-1.0.0-windows-portable.zip
+            installer-output/CHIZEN-Accountant-Setup-1.1.0.exe
+            installer-output/CHIZEN-Accountant-1.1.0-windows-portable.zip

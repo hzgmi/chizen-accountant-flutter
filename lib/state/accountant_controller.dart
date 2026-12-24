@@ -11,11 +11,17 @@ import '../data/models.dart';
 
 enum AccountantStatus { booting, signedOut, loading, ready, failure }
 
-class AccountantController extends ChangeNotifier {
+class AccountantController extends ChangeNotifier with WidgetsBindingObserver {
+  AccountantController() {
+    WidgetsBinding.instance.addObserver(this);
+  }
+
   AccountantService? _service;
   StreamSubscription<User?>? _authSub;
   bool _disposed = false;
   int _authSeq = 0;
+  Timer? _autoTimer;
+  bool _autoRefreshing = false;
 
   AccountantStatus status = AccountantStatus.booting;
   String? bootstrapError;
@@ -77,14 +83,34 @@ class AccountantController extends ChangeNotifier {
 
   Map<String, UserRecord> get userById => {for (final u in users) u.id: u};
 
-  double get commissionRate {
-    final cr = asMap(settings['commission_rates']);
-    final fromSettings = asDouble(cr['delivery_mgr']);
-    if (fromSettings > 0) return fromSettings;
-    final legacy = asDouble(commissionRates['delivery_mgr']);
-    if (legacy > 0) return legacy;
-    return 10;
-  }
+  Map<String, EmployeeAccount> get employeeByUid =>
+      {for (final e in employees) e.uid: e};
+
+  /// نسبة مدير القسم (%) من قيمة عناصر قسمه — الافتراضي 5%.
+  double get catCommissionRate => resolveCommissionRate(
+        settings: settings,
+        legacyRates: commissionRates,
+        key: 'cat_manager',
+        fallback: kDefaultCatManagerRate,
+      );
+
+  /// مبلغ نسبة مندوب التوصيل الثابت لكل طلب — الافتراضي 10 ر.ي.
+  double get commissionRate => resolveCommissionRate(
+        settings: settings,
+        legacyRates: commissionRates,
+        key: 'delivery_mgr',
+        fallback: kDefaultDeliveryManagerRate,
+      );
+
+  /// إجمالي الزيادات المستحقة للموظفين (له).
+  double get employeeCreditTotal => employees
+      .where((e) => e.netPosition > 0.5)
+      .fold(0.0, (a, e) => a + e.netPosition);
+
+  /// إجمالي النقص/المستحق على الموظفين (عليه).
+  double get employeeDebtTotal => employees
+      .where((e) => e.netPosition < -0.5)
+      .fold(0.0, (a, e) => a - e.netPosition);
 
   int get pendingReceiptsCount =>
       receipts.where((r) => r.status == 'pending_review').length;
@@ -143,6 +169,7 @@ class AccountantController extends ChangeNotifier {
     if (service == null) return;
 
     if (user == null) {
+      _stopAutoSync();
       _clearData();
       me = null;
       status = AccountantStatus.signedOut;
@@ -192,7 +219,21 @@ class AccountantController extends ChangeNotifier {
 
     status = AccountantStatus.ready;
     dataError = null;
+    _startAutoSync();
     _notify();
+  }
+
+  void _applyBundle(AccountantDataBundle bundle) {
+    orders = bundle.orders;
+    products = bundle.products;
+    users = bundle.users;
+    transactions = bundle.transactions;
+    receipts = bundle.receipts;
+    commissions = bundle.commissions;
+    suppliers = bundle.suppliers;
+    settings = bundle.settings;
+    commissionRates = bundle.commissionRates;
+    lastLoadedAt = DateTime.now();
   }
 
   void _clearData() {
@@ -212,18 +253,35 @@ class AccountantController extends ChangeNotifier {
   Future<void> _loadData(int seq) async {
     final service = _service;
     if (service == null) return;
-    final bundle = await service.loadAll();
+    var bundle = await service.loadAll();
     if (seq != _authSeq || _disposed) return;
-    orders = bundle.orders;
-    products = bundle.products;
-    users = bundle.users;
-    transactions = bundle.transactions;
-    receipts = bundle.receipts;
-    commissions = bundle.commissions;
-    suppliers = bundle.suppliers;
-    settings = bundle.settings;
-    commissionRates = bundle.commissionRates;
-    lastLoadedAt = DateTime.now();
+    _applyBundle(bundle);
+
+    // مزامنة النسب تلقائياً: كل طلب مسلّم/مكتمل يحصل صاحبه (المندوب ومدير
+    // القسم) على نسبته فوراً دون تدخل المحاسب. تُتجاهل الأخطاء بصمت.
+    final actor = me;
+    if (actor == null) return;
+    var created = 0;
+    try {
+      created = await service.syncOrderCommissions(
+        orders: bundle.orders,
+        users: bundle.users,
+        receipts: bundle.receipts,
+        commissions: bundle.commissions,
+        actor: actor,
+        catManagerRate: catCommissionRate,
+        deliveryManagerRate: commissionRate,
+      );
+    } catch (_) {
+      created = 0;
+    }
+    if (created > 0 && seq == _authSeq && !_disposed) {
+      try {
+        final fresh = await service.loadAll();
+        if (seq != _authSeq || _disposed) return;
+        _applyBundle(fresh);
+      } catch (_) {}
+    }
   }
 
   Future<void> _reloadQuietly() async {
@@ -234,6 +292,36 @@ class AccountantController extends ChangeNotifier {
       await _loadData(seq);
     } catch (_) {}
     if (seq == _authSeq) _notify();
+  }
+
+  void _startAutoSync() {
+    _autoTimer?.cancel();
+    _autoTimer = Timer.periodic(const Duration(seconds: 60), (_) {
+      _autoRefresh();
+    });
+  }
+
+  void _stopAutoSync() {
+    _autoTimer?.cancel();
+    _autoTimer = null;
+  }
+
+  Future<void> _autoRefresh() async {
+    if (_disposed || _autoRefreshing || refreshing) return;
+    if (me == null || status != AccountantStatus.ready) return;
+    _autoRefreshing = true;
+    try {
+      await _reloadQuietly();
+    } finally {
+      _autoRefreshing = false;
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _autoRefresh();
+    }
   }
 
   Future<String?> refresh() async {
@@ -277,6 +365,7 @@ class AccountantController extends ChangeNotifier {
       await _loadData(seq);
       if (seq != _authSeq) return;
       status = AccountantStatus.ready;
+      _startAutoSync();
     } catch (e) {
       if (seq != _authSeq) return;
       dataError = friendlyError(e);
@@ -483,6 +572,8 @@ class AccountantController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _stopAutoSync();
+    WidgetsBinding.instance.removeObserver(this);
     _authSub?.cancel();
     super.dispose();
   }

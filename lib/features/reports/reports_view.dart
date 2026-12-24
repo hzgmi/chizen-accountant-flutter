@@ -27,14 +27,16 @@ class ReportsView extends StatelessWidget {
       ..writeln('مجمل الربح: ${formatInt(s.grossProfit)} ر.ي')
       ..writeln('مصروفات عامة: ${formatInt(s.txExpense)} ر.ي')
       ..writeln('رواتب ومدفوعات موظفين: ${formatInt(s.staffExpense)} ر.ي')
-      ..writeln('عمولات مستحقة: ${formatInt(s.commissionsExpense)} ر.ي')
+      ..writeln('نسب مستحقة: ${formatInt(s.commissionsExpense)} ر.ي')
       ..writeln('مرتجعات: ${formatInt(s.refundedValue)} ر.ي')
       ..writeln('صافي الربح: ${formatInt(s.net)} ر.ي (هامش ${s.profitMargin.toStringAsFixed(1)}%)')
       ..writeln('━━━━━━━━━━━━━━━━━━━━')
       ..writeln('مستحق للموردين (مستحق فور التسليم): ${formatInt(c.supplierDueReady)} ر.ي')
       ..writeln('إجمالي ديون الموردين غير المسددة: ${formatInt(c.supplierDueTotal)} ر.ي')
       ..writeln('سلف الموظفين القائمة: ${formatInt(c.employeeAdvancesOutstanding)} ر.ي')
-      ..writeln('عمولات غير مصروفة: ${formatInt(c.unpaidCommissionsTotal)} ر.ي')
+      ..writeln('نسب غير مصروفة للموظفين: ${formatInt(c.unpaidCommissionsTotal)} ر.ي')
+      ..writeln('زيادة مستحقة للموظفين (لهم): ${formatInt(c.employeeCreditTotal)} ر.ي')
+      ..writeln('نقص/مستحق على الموظفين (عليهم): ${formatInt(c.employeeDebtTotal)} ر.ي')
       ..writeln('سندات بانتظار المراجعة: ${c.pendingReceiptsCount} (${formatInt(c.pendingReceiptsTotal)} ر.ي)');
     return b.toString();
   }
@@ -178,7 +180,7 @@ class ReportsView extends StatelessWidget {
                 valueColor: ChzColors.redLight,
               ),
               SummaryLine(
-                label: '(−) عمولات مستحقة',
+                label: '(−) نسب مستحقة (عمولات)',
                 value: '${formatInt(s.commissionsExpense)} ر.ي',
                 valueColor: ChzColors.redLight,
               ),
@@ -202,7 +204,7 @@ class ReportsView extends StatelessWidget {
         InfoBanner(
           icon: Icons.lightbulb_outline_rounded,
           tone: 'blue',
-          text: 'منهجية الحساب: إيراد الطلبات المكتملة + الإيرادات اليدوية − تكلفة البضاعة المباعة − المصروفات العامة − الرواتب والمدفوعات للموظفين − العمولات المستحقة − المرتجعات. سلف الموظفين لا تُعتبر مصروفاً حتى تُسوّى، ومدفوعات الموردين لا تُخصم مرة أخرى لأنها مسددة ضمن تكلفة البضاعة.',
+          text: 'منهجية الحساب: إيراد الطلبات المكتملة + الإيرادات اليدوية − تكلفة البضاعة المباعة − المصروفات العامة − الرواتب والمدفوعات للموظفين − النسب المستحقة − المرتجعات. سلف الموظفين لا تُعتبر مصروفاً حتى تُسوّى، ومدفوعات الموردين لا تُخصم مرة أخرى لأنها مسددة ضمن تكلفة البضاعة.',
         ),
         const SizedBox(height: 18),
         const SectionTitle('حركة الإيرادات والمصروفات — آخر 6 أشهر'),
@@ -281,7 +283,7 @@ class ReportsView extends StatelessWidget {
         if (payroll.isEmpty)
           const EmptyState(
             icon: '👥',
-            text: 'لا توجد حركات أو عمولات مسجلة للموظفين بعد.',
+            text: 'لا توجد حركات أو نسب مسجلة للموظفين بعد.',
             padding: EdgeInsets.symmetric(vertical: 18),
           )
         else
@@ -310,10 +312,10 @@ class ReportsView extends StatelessWidget {
                         ),
                         const SizedBox(width: 6),
                         ToneBadge(
-                          label: e.outstanding > 0.01
-                              ? 'عليه ${formatInt(e.outstanding)} ر.ي'
-                              : 'لا سلف',
-                          tone: e.outstanding > 0.01 ? 'red' : 'green',
+                          label: employeeNetLabel(e.netPosition),
+                          tone: e.hasNetCredit
+                              ? 'green'
+                              : (e.hasNetDebt ? 'red' : 'blue'),
                         ),
                       ],
                     ),
@@ -337,12 +339,12 @@ class ReportsView extends StatelessWidget {
                         _PayrollItem(label: 'سلف', value: e.advances, color: ChzColors.amberLight),
                         _PayrollItem(label: 'خصومات', value: e.deductions, color: ChzColors.redLight),
                         _PayrollItem(
-                          label: 'عمولات مستحقة',
+                          label: 'نسب مستحقة',
                           value: e.commissionsPending,
                           color: ChzColors.blueLight,
                         ),
                         _PayrollItem(
-                          label: 'عمولات مصروفة',
+                          label: 'نسب مصروفة',
                           value: e.commissionsPaid,
                           color: ChzColors.violetSoft,
                         ),
