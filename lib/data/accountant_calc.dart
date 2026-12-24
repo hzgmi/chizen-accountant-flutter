@@ -961,9 +961,10 @@ List<CommissionDraft> expectedOrderCommissions({
           }
         }
         if (mgr == null) continue;
+        final manager = mgr;
         final acc = perManager.putIfAbsent(
-          mgr.id,
-          () => _CatAccum(mgr.id, nameOf(mgr, 'مدير قسم')),
+          manager.id,
+          () => _CatAccum(manager.id, nameOf(manager, 'مدير قسم')),
         );
         acc.base += amt;
         if (!acc.categories.contains(cat)) acc.categories.add(cat);
